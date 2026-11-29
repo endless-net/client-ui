@@ -30,6 +30,21 @@ final class UpdateController extends ChangeNotifier {
   Timer? _timer;
   bool _busy = false, _disposed = false;
 
+  (String, String) _scope = ('', '');
+  String _targetTag = '';
+  int _selection = 0;
+
+  void selectTarget(String profile, String account, String tag) {
+    final scope = (profile, account);
+    if (_disposed || (_scope == scope && _targetTag == tag)) return;
+    _scope = scope;
+    _targetTag = tag;
+    _selection++;
+    release = null;
+    _show(UpdateStatus.checking);
+    if (_timer != null) unawaited(check());
+  }
+
   void start() {
     if (_disposed || _timer != null) return;
     unawaited(check());
@@ -53,23 +68,31 @@ final class UpdateController extends ChangeNotifier {
       return;
     }
     _busy = true;
+    final selection = _selection;
     _show(UpdateStatus.checking);
     try {
-      final latest = await source.latest();
-      if (_disposed) return;
+      final target = _targetTag.isEmpty ? null : ReleaseVersion(_targetTag);
+      if (target != null && _targetTag != 'v${target.text}')
+        throw const UpdateFailure();
+      final latest = await source.lookup(target: target);
+      if (_disposed || selection != _selection) return;
       if (latest.version.compareTo(current) > 0 &&
           await _alreadyInstalled(latest)) {
+        if (selection != _selection) return;
         release = null;
         _show(UpdateStatus.completed);
         return;
       }
+      if (selection != _selection) return;
       release = latest.version.compareTo(current) > 0 ? latest : null;
       _show(release == null ? UpdateStatus.current : UpdateStatus.available);
     } catch (_) {
+      if (selection != _selection) return;
       release = null;
       _show(UpdateStatus.failed);
     } finally {
       _busy = false;
+      if (!_disposed && selection != _selection) unawaited(check());
     }
   }
 
@@ -86,27 +109,32 @@ final class UpdateController extends ChangeNotifier {
       return;
     }
     _busy = true;
+    final selection = _selection;
     final selected = release!;
     _show(UpdateStatus.installing);
     try {
       if (await _alreadyInstalled(selected)) {
+        if (selection != _selection) return;
         _show(UpdateStatus.completed);
         return;
       }
-      if (_disposed) return;
+      if (_disposed || selection != _selection) return;
       final code = await install(selected);
-      _show(switch (code) {
+      if (selection != _selection) return;
+      final result = switch (code) {
         0 => UpdateStatus.completed,
         3010 || 1641 => UpdateStatus.restart,
         _ =>
           await _alreadyInstalled(selected)
               ? UpdateStatus.completed
               : UpdateStatus.failed,
-      });
+      };
+      if (selection == _selection) _show(result);
     } catch (_) {
-      _show(UpdateStatus.failed);
+      if (selection == _selection) _show(UpdateStatus.failed);
     } finally {
       _busy = false;
+      if (!_disposed && selection != _selection) unawaited(check());
     }
   }
 

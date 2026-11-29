@@ -35,10 +35,12 @@ WindowsRelease release() => WindowsRelease.decode(jsonEncode(metadata()));
 class Source implements ReleaseSource {
   Future<WindowsRelease> Function() fetch = () async => release();
   int checks = 0;
+  final targets = <String?>[];
   bool closed = false;
   @override
-  Future<WindowsRelease> latest() {
+  Future<WindowsRelease> lookup({ReleaseVersion? target}) {
     checks++;
+    targets.add(target?.text);
     return fetch();
   }
 
@@ -135,6 +137,60 @@ class Client implements HttpClient {
 }
 
 void main() {
+  test('pinned release lookup rejects metadata for another stable MSI', () async {
+    var tag = 'v0.5.0';
+    final client = Client((_) async => Response(
+      Stream.value(utf8.encode(jsonEncode(metadata(tag: tag)))),
+    ));
+    final source = GitHubReleases(clientFactory: () => client);
+    addTearDown(source.close);
+    final target = ReleaseVersion('v0.4.0');
+    await expectLater(source.lookup(target: target), throwsA(isA<UpdateFailure>()));
+    tag = 'v0.4.0';
+    expect((await source.lookup(target: target)).version.text, '0.4.0');
+    expect(client.urls.map((url) => url.path), everyElement(
+      '/repos/endless-net/client-ui/releases/tags/v0.4.0',
+    ));
+  });
+
+  test('switching accounts discards pending metadata and checks the new pin', () async {
+    final stale = Completer<WindowsRelease>();
+    final source = Source()..fetch = (() => stale.future);
+    final controller = UpdateController(ReleaseVersion('0.3.0'), source,
+        (_) async => fail('installation requires confirmation'));
+    addTearDown(controller.dispose);
+    controller.selectTarget('profile', 'first', '');
+    final pending = controller.check();
+    controller.selectTarget('profile', 'second', 'v0.2.0');
+    source.fetch = () async => WindowsRelease.decode(jsonEncode(metadata(tag: 'v0.2.0')));
+    stale.complete(release());
+    await pending;
+    await Future<void>.delayed(Duration.zero);
+    expect(source.targets, [null, '0.2.0']);
+    expect(controller.status, UpdateStatus.current);
+    expect(controller.release, isNull);
+    await controller.update();
+  });
+
+  test('confirmation for a previous account expires even when the pin is unchanged', () async {
+    final disk = Completer<ReleaseVersion>();
+    var reads = 0;
+    final controller = UpdateController(ReleaseVersion('0.3.0'), Source(),
+        (_) async => fail('installer used confirmation from another account'),
+        installedVersion: () async => ++reads == 2 ? await disk.future : ReleaseVersion('0.3.0'));
+    addTearDown(controller.dispose);
+    controller.selectTarget('profile', 'first', 'v0.4.0');
+    await controller.check();
+    final pending = controller.update();
+    expect(controller.status, UpdateStatus.installing);
+    controller.selectTarget('profile', 'second', 'v0.4.0');
+    disk.complete(ReleaseVersion('0.3.0'));
+    await pending;
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.status, UpdateStatus.available);
+    expect(reads, 3);
+  });
+
   test('versions compare numerically; invalid or unrepresentable MSI versions fail', () {
     expect(
       ReleaseVersion('v0.10.0').compareTo(ReleaseVersion('0.9.99')),
@@ -312,7 +368,7 @@ void main() {
     ]) {
       final client = Client((_) async => response);
       final source = GitHubReleases(clientFactory: () => client);
-      await expectLater(source.latest(), throwsA(anything));
+      await expectLater(source.lookup(), throwsA(anything));
       expect(client.closed, isTrue);
       source.close();
     }
@@ -333,8 +389,8 @@ void main() {
       clientFactory: () => calls++ == 0 ? slow : good,
       metadataTimeout: const Duration(milliseconds: 5),
     );
-    await expectLater(source.latest(), throwsA(anything));
-    expect((await source.latest()).version.text, '0.4.0');
+    await expectLater(source.lookup(), throwsA(anything));
+    expect((await source.lookup()).version.text, '0.4.0');
     expect(slow.closed, isTrue);
     expect(good.closed, isTrue);
     source.close();

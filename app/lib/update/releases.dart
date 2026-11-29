@@ -69,7 +69,7 @@ final class WindowsRelease {
 }
 
 abstract interface class ReleaseSource {
-  Future<WindowsRelease> latest();
+  Future<WindowsRelease> lookup({ReleaseVersion? target});
   void close();
 }
 
@@ -88,8 +88,8 @@ final class GitHubReleases implements ReleaseSource {
     'api.github.com',
     '/repos/endless-net/client-ui/releases/latest',
   );
-  Future<HttpClientResponse> _get(HttpClient client) async {
-    final request = await client.getUrl(endpoint).timeout(metadataTimeout);
+  Future<HttpClientResponse> _get(HttpClient client, Uri uri) async {
+    final request = await client.getUrl(uri).timeout(metadataTimeout);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.userAgentHeader, 'EndlessNet-Client-UI');
     request.headers.set(
@@ -126,9 +126,15 @@ final class GitHubReleases implements ReleaseSource {
   }
 
   @override
-  Future<WindowsRelease> latest() =>
+  Future<WindowsRelease> lookup({ReleaseVersion? target}) =>
       _operation(metadataTimeout, (client) async {
-        final response = await _get(client);
+        final uri = target == null
+            ? endpoint
+            : Uri.https(
+                'api.github.com',
+                '/repos/endless-net/client-ui/releases/tags/v${target.text}',
+              );
+        final response = await _get(client, uri);
         final bytes = <int>[];
         await for (final chunk in response.timeout(metadataTimeout)) {
           if (bytes.length + chunk.length > 512 * 1024) {
@@ -136,7 +142,11 @@ final class GitHubReleases implements ReleaseSource {
           }
           bytes.addAll(chunk);
         }
-        return WindowsRelease.decode(utf8.decode(bytes));
+        final release = WindowsRelease.decode(utf8.decode(bytes));
+        if (target != null && release.version.compareTo(target) != 0) {
+          throw const UpdateFailure();
+        }
+        return release;
       });
 
   @override
