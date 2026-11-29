@@ -61,6 +61,12 @@ void main() {
     diagnostics.recovery.record(RecoveryEvent.recovered);
     final page = diagnostics.read({'source': 'recovery'});
     expect(page['storageUnavailable'], true);
+    final ordinary = diagnostics.read({})['entries'] as List<Json>;
+    expect(ordinary.single['state'], {
+      'operation': 'recovery.acquire',
+      'reason': 'filesystem',
+    });
+    expect(ordinary.toString(), isNot(contains('raw path')));
     expect((page['entries'] as List<Json>).single['event'], 'recovered');
     expect(page.toString(), isNot(contains('raw path')));
     await diagnostics.recovery.close();

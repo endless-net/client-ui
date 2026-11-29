@@ -54,6 +54,7 @@ class _LogsScreenState extends State<LogsScreen> {
         _nextPage = page.page.nextPageToken;
       });
     } on ClientCallFailure catch (failure) {
+      widget.diagnostics.failure("logs.listRecent", failure);
       if (!mounted) return;
       setState(() {
         _error = switch (failure.reasonKey) {

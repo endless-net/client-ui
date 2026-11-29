@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -317,7 +319,8 @@ class BoardController extends BoardModel {
     try {
       final loaded = await store.load();
       if (!_disposed) document = loaded;
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('board.load', error);
       readFailed = true;
     } finally {
       loading = false;
@@ -343,7 +346,8 @@ class BoardController extends BoardModel {
       await store.save(changed);
       if (!_disposed) document = changed;
       return true;
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('board.save', error);
       writeFailed = true;
       return false;
     } finally {

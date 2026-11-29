@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 import 'dart:io';
 
@@ -140,7 +142,8 @@ class HostMonitor extends ChangeNotifier {
         _append(measure(sample, next));
         sample = next;
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('dashboard.readHostSample', error);
       if (!_disposed) _clearMeasurement();
     } finally {
       _running = false;

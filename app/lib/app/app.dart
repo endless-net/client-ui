@@ -68,6 +68,7 @@ class _MainAppState extends State<MainApp> {
   @override
   void initState() {
     super.initState();
+    UiDiagnostics.active = _diagnostics;
     if (Platform.isWindows) _mcp = WindowsMcp(_invokeMcp)..restore();
     if (widget.openRecoveryLog case final open?) {
       unawaited(_diagnostics.recovery.open(open));
@@ -197,7 +198,8 @@ class _MainAppState extends State<MainApp> {
         _reconnecting = false;
         _begin();
       });
-    } catch (_) {
+    } catch (error) {
+      _diagnostics.failure('session.reconnectCleanup', error);
       _cleanupFailed = true;
       _diagnostics.recovery.record(
         RecoveryEvent.openingFailed,
@@ -229,7 +231,8 @@ class _MainAppState extends State<MainApp> {
       ]);
       if (_cleanupFailed) throw const UiCleanupFailure();
       return AppExitResponse.exit;
-    } catch (_) {
+    } catch (error) {
+      _diagnostics.failure('session.exit', error);
       if (mounted) {
         setState(
           () =>
@@ -252,6 +255,9 @@ class _MainAppState extends State<MainApp> {
     // Detachment is not a cancellable OS exit. Still release all resources and
     // consume safe close errors; normal WM_CLOSE awaits _requestExit above.
     unawaited(_session?.close().catchError((Object _) {}));
+    if (identical(UiDiagnostics.active, _diagnostics)) {
+      UiDiagnostics.active = null;
+    }
     super.dispose();
   }
 
@@ -432,6 +438,7 @@ class _MainAppState extends State<MainApp> {
           'nextPageToken': response.page.nextPageToken,
         };
       } on ClientCallFailure catch (failure) {
+        _diagnostics.failure("mcp.listRecentLogs", failure);
         if (!authorized() || _session != session || session.closed) {
           return {'error': 'sessionChanged'};
         }

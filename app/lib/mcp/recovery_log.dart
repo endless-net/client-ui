@@ -58,6 +58,8 @@ typedef RecoveryRecord = ({
 });
 
 final class RecoveryLog {
+  RecoveryLog({this.onFailure});
+  final void Function(String, Object)? onFailure;
   static const _capacity = 256;
   static const _slotBytes = 512;
   final _entries = ListQueue<Json>();
@@ -84,17 +86,23 @@ final class RecoveryLog {
       });
 
   Future<void> _open(Future<(File, void Function())> Function() acquire) async {
+    var operation = 'recovery.acquire';
     try {
       final (path, release) = await acquire();
       _release = release;
+      operation = 'recovery.open';
       final file = await path.open(mode: FileMode.append);
       _file = file;
+      operation = 'recovery.lock';
       await file.lock(FileLock.exclusive);
+      operation = 'recovery.length';
       final length = await file.length();
       if (length > _capacity * _slotBytes) throw const FormatException();
+      operation = 'recovery.seek';
       await file.setPosition(0);
       final slots = <Json>[];
       for (var pos = 0; pos < length; pos += _slotBytes) {
+        operation = 'recovery.read';
         final bytes = await file.read(_slotBytes);
         final end = bytes.indexOf(0);
         try {
@@ -102,7 +110,8 @@ final class RecoveryLog {
             throw const FormatException();
           }
           slots.add(_decode(utf8.decode(bytes.sublist(0, end)), pos));
-        } catch (_) {
+        } catch (error) {
+          onFailure?.call('recovery.decode', error);
           _historyGap = true;
         }
       }
@@ -114,7 +123,8 @@ final class RecoveryLog {
         _sequence = slots.last['sequence'] as int;
         _written = _sequence;
       }
-    } catch (_) {
+    } catch (error) {
+      onFailure?.call(operation, error);
       storageUnavailable = true;
       await _releaseStorage();
     }
@@ -172,6 +182,7 @@ final class RecoveryLog {
   }
 
   Future<void> _flush(RandomAccessFile file) async {
+    var operation = "recovery.encode";
     try {
       while (_written < _sequence) {
         final entries = _entries
@@ -179,15 +190,20 @@ final class RecoveryLog {
             .toList();
         for (final entry in entries) {
           final sequence = entry['sequence'] as int;
+          operation = 'recovery.encode';
           final bytes = utf8.encode(jsonEncode(entry));
           final slot = Uint8List(_slotBytes)..setRange(0, bytes.length, bytes);
+          operation = 'recovery.seek';
           await file.setPosition(_position(sequence));
+          operation = 'recovery.write';
           await file.writeFrom(slot);
           _written = sequence;
         }
+        operation = 'recovery.flush';
         await file.flush();
       }
-    } catch (_) {
+    } catch (error) {
+      onFailure?.call(operation, error);
       storageUnavailable = true;
     }
   }
@@ -228,13 +244,15 @@ final class RecoveryLog {
   Future<void> _releaseStorage() async {
     try {
       await _file?.close();
-    } catch (_) {
+    } catch (error) {
+      onFailure?.call('recovery.close', error);
       storageUnavailable = true;
     } finally {
       _file = null;
       try {
         _release?.call();
-      } catch (_) {
+      } catch (error) {
+        onFailure?.call('recovery.release', error);
         storageUnavailable = true;
       }
       _release = null;

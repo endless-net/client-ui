@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:grpc/grpc.dart' as grpc;
 
@@ -136,6 +138,7 @@ class ServerBoardController extends BoardModel {
       document = BoardDocument(id ?? spaces.first.id, spaces);
       await _read(epoch, document.selected);
     } catch (error) {
+      recordUiFailure('board.listSpaces', error);
       if (!_isCurrent(epoch)) return;
       if (_authorizationFailure(error)) {
         _accounts.clear();
@@ -178,6 +181,7 @@ class ServerBoardController extends BoardModel {
       if (!_isCurrent(epoch)) return;
       _apply(account, board);
     } catch (error) {
+      recordUiFailure('board.readRemote', error);
       if (!_isCurrent(epoch)) return;
       if (_code(error) == grpc.StatusCode.unauthenticated) {
         _accounts.clear();
@@ -268,6 +272,7 @@ class ServerBoardController extends BoardModel {
       _apply(current.accountId, board);
       return true;
     } catch (error) {
+      recordUiFailure('board.saveRemote', error);
       if (!_isCurrent(epoch)) return false;
       _verified = null;
       if (_authorizationFailure(error)) {

@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/foundation.dart';
 
@@ -166,7 +168,7 @@ final class ServerTrustController extends ChangeNotifier {
           origin.hasFragment ||
           origin.hasQuery ||
           origin.origin != bound.controlOrigin) {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol(null, 'invalidControlOrigin');
       }
       final runtime = await _call(_client.runtimeInfo(_timeout));
       if (!_current(epoch)) return;
@@ -181,8 +183,10 @@ final class ServerTrustController extends ChangeNotifier {
       _runtime = api.RuntimeInfo.fromBuffer(runtime.writeToBuffer());
       await _read(epoch);
     } on ClientCallFailure catch (error) {
+      recordUiFailure('trust.bind', error);
       if (_current(epoch)) _failed(error);
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('trust.bind', error);
       if (_current(epoch)) _failed(null);
     } finally {
       if (_current(epoch)) _emit();
@@ -225,7 +229,10 @@ final class ServerTrustController extends ChangeNotifier {
         identity.announcementId.isEmpty ||
         (!identity.changed &&
             identity.trustedKeyId != identity.announcedKeyId)) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(
+        'getServerIdentity',
+        'identitySnapshotMismatch',
+      );
     }
     _observation = api.GetServerIdentityResponse.fromBuffer(
       response.writeToBuffer(),
@@ -249,8 +256,10 @@ final class ServerTrustController extends ChangeNotifier {
       await _read(epoch);
       if (_current(epoch)) _confirmBlocked = false;
     } on ClientCallFailure catch (error) {
+      recordUiFailure('trust.readIdentity', error);
       if (_current(epoch)) _failed(error);
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('trust.readIdentity', error);
       if (_current(epoch)) _failed(null);
     } finally {
       if (_current(epoch)) _emit();
@@ -296,15 +305,27 @@ final class ServerTrustController extends ChangeNotifier {
           _observation!.identity.announcementId != identity.announcementId ||
           _observation!.identity.announcedKeyId != identity.announcedKeyId) {
         _unknown = true;
+        recordUiFailure(
+          'trust.verifyConfirmedIdentity',
+          ClientCallFailure.protocol('getServerIdentity'),
+        );
         _reason = 'ui.server_identity.trust_unknown';
       }
     } on ClientCallFailure catch (error) {
+      recordUiFailure(
+        acknowledged ? 'trust.verifyConfirmedIdentity' : 'trust.confirm',
+        error,
+      );
       if (_current(epoch)) {
         _unknown = acknowledged || !error.definiteRejection;
         _failed(error);
         if (_unknown) _reason = 'ui.server_identity.trust_unknown';
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure(
+        acknowledged ? 'trust.verifyConfirmedIdentity' : 'trust.confirm',
+        error,
+      );
       if (_current(epoch)) {
         _unknown = true;
         _failed(null);

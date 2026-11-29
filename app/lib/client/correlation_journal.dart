@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -55,7 +57,7 @@ final class JournalCorrelationStore
     String origin,
   ) => _run(() async {
     final rows = CorrelationJournal.sessionLoginRecords(
-      await _io.read(maxBytes),
+      await _storageIO('correlation.read', () => _io.read(maxBytes)),
     ).where((c) => c.profileId == profile && c.controlOrigin == origin);
     return rows.isEmpty ? null : rows.last;
   });
@@ -63,17 +65,34 @@ final class JournalCorrelationStore
   @override
   Future<void> saveSessionLogin(SessionLoginCorrelation value) =>
       _run(() async {
-        final existing = await _io.read(maxBytes);
+        final existing = await _storageIO(
+          'correlation.read',
+          () => _io.read(maxBytes),
+        );
         final frame = CorrelationJournal.appendSessionLogin(existing, value);
         if (existing.length + frame.length > maxBytes) {
           throw const CorrelationStoreFailure(CorrelationStoreProblem.full);
         }
-        if (frame.isNotEmpty) await _io.append(frame);
-        await _io.flush();
+        if (frame.isNotEmpty) {
+          await _storageIO('correlation.append', () => _io.append(frame));
+        }
+        await _storageIO('correlation.flush', _io.flush);
       });
   Completer<void>? _active;
   bool _closing = false;
   Future<void>? _close;
+
+  Future<T> _storageIO<T>(
+    String operation,
+    Future<T> Function() perform,
+  ) async {
+    try {
+      return await perform();
+    } catch (error) {
+      recordUiFailure(operation, error);
+      rethrow;
+    }
+  }
 
   Future<T> _run<T>(Future<T> Function() operation) async {
     if (_closing) {
@@ -99,21 +118,28 @@ final class JournalCorrelationStore
   @override
   Future<EnrollmentCorrelation?> read(String profileId, String controlOrigin) =>
       _run(() async {
-        final rows = CorrelationJournal.decode(await _io.read(maxBytes));
+        final rows = CorrelationJournal.decode(
+          await _storageIO('correlation.read', () => _io.read(maxBytes)),
+        );
         return rows[(profileId, controlOrigin)];
       });
 
   @override
   Future<void> save(EnrollmentCorrelation correlation) => _run(() async {
-    final existing = await _io.read(maxBytes);
+    final existing = await _storageIO(
+      'correlation.read',
+      () => _io.read(maxBytes),
+    );
     final rows = CorrelationJournal.decode(existing);
     final frame = CorrelationJournal.append(existing, rows, correlation);
     if (existing.length + frame.length > maxBytes) {
       throw const CorrelationStoreFailure(CorrelationStoreProblem.full);
     }
-    if (frame.isNotEmpty) await _io.append(frame);
+    if (frame.isNotEmpty) {
+      await _storageIO('correlation.append', () => _io.append(frame));
+    }
     // Even exact replay must flush: a previous flush may have failed after write.
-    await _io.flush();
+    await _storageIO('correlation.flush', _io.flush);
   });
 
   Future<void> close() {
@@ -121,7 +147,7 @@ final class JournalCorrelationStore
     return _close ??= () async {
       await _active?.future;
       try {
-        await _io.close();
+        await _storageIO('correlation.close', _io.close);
       } catch (_) {
         throw const CorrelationStoreFailure(
           CorrelationStoreProblem.inaccessible,
@@ -135,7 +161,9 @@ final class JournalCorrelationStore
     String profile,
     String origin,
   ) => _run(() async {
-    final rows = CorrelationJournal.revocationRecords(await _io.read(maxBytes));
+    final rows = CorrelationJournal.revocationRecords(
+      await _storageIO('correlation.read', () => _io.read(maxBytes)),
+    );
     final selected = rows.where(
       (c) => c.profileId == profile && c.controlOrigin == origin,
     );
@@ -144,15 +172,18 @@ final class JournalCorrelationStore
 
   @override
   Future<void> saveRevocation(RevocationCorrelation value) => _run(() async {
-    final existing = await _io.read(maxBytes);
+    final existing = await _storageIO(
+      'correlation.read',
+      () => _io.read(maxBytes),
+    );
     final frame = CorrelationJournal.appendRevocation(existing, value);
     if (existing.length + frame.length > maxBytes) {
       throw const CorrelationStoreFailure(CorrelationStoreProblem.full);
     }
     if (frame.isNotEmpty) {
-      await _io.append(frame);
+      await _storageIO('correlation.append', () => _io.append(frame));
     }
-    await _io.flush();
+    await _storageIO('correlation.flush', _io.flush);
   });
 }
 

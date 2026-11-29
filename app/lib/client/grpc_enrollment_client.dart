@@ -34,20 +34,26 @@ final class GrpcEnrollmentClient
   Future<api.ListResourcesResponse> listResources(
     api.ListResourcesRequest request,
     Duration timeout,
-  ) =>
-      _invoke(() => _client.listResources(request, options: _options(timeout)));
+  ) => _invoke(
+    'listResources',
+    () => _client.listResources(request, options: _options(timeout)),
+  );
 
   @override
   Future<api.ListPeersResponse> listPeers(
     api.ListPeersRequest request,
     Duration timeout,
-  ) => _invoke(() => _client.listPeers(request, options: _options(timeout)));
+  ) => _invoke(
+    'listPeers',
+    () => _client.listPeers(request, options: _options(timeout)),
+  );
 
   @override
   Future<api.ListDashboardSpacesResponse> dashboardSpaces(
     api.ListDashboardSpacesRequest request,
     Duration timeout,
   ) => _invoke(
+    'listDashboardSpaces',
     () => _client.listDashboardSpaces(request, options: _options(timeout)),
   );
 
@@ -57,9 +63,12 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'getDashboardBoard',
       () => _client.getDashboardBoard(request, options: _options(timeout)),
     );
-    if (!response.hasBoard()) throw ClientCallFailure.protocol();
+    if (!response.hasBoard()) {
+      throw ClientCallFailure.protocol('getDashboardBoard');
+    }
     return response.board;
   }
 
@@ -69,9 +78,12 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'replaceDashboardBoard',
       () => _client.replaceDashboardBoard(request, options: _options(timeout)),
     );
-    if (!response.hasBoard()) throw ClientCallFailure.protocol();
+    if (!response.hasBoard()) {
+      throw ClientCallFailure.protocol('replaceDashboardBoard');
+    }
     return response.board;
   }
 
@@ -81,13 +93,14 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'getSession',
       () => _client.getSession(
         api.GetSessionRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
     if (!response.hasSession() || !response.hasMetadata()) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('getSession');
     }
     return api.GetSessionResponse.fromBuffer(response.writeToBuffer());
   }
@@ -98,12 +111,15 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'startSessionLogin',
       () => _client.startSessionLogin(
         api.StartSessionLoginRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasAttempt()) throw ClientCallFailure.protocol();
+    if (!response.hasAttempt()) {
+      throw ClientCallFailure.protocol('startSessionLogin');
+    }
     return api.SessionLoginAttempt.fromBuffer(response.attempt.writeToBuffer());
   }
 
@@ -113,12 +129,15 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'getSessionLogin',
       () => _client.getSessionLogin(
         api.GetSessionLoginRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasAttempt()) throw ClientCallFailure.protocol();
+    if (!response.hasAttempt()) {
+      throw ClientCallFailure.protocol('getSessionLogin');
+    }
     return api.SessionLoginAttempt.fromBuffer(response.attempt.writeToBuffer());
   }
 
@@ -127,6 +146,7 @@ final class GrpcEnrollmentClient
     api.ListNodeRevocationTargetsRequest request,
     Duration timeout,
   ) => _invoke(
+    'listNodeRevocationTargets',
     () => _client.listNodeRevocationTargets(
       api.ListNodeRevocationTargetsRequest.fromBuffer(request.writeToBuffer()),
       options: _options(timeout),
@@ -138,13 +158,14 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final r = await _invoke(
+      'revokeNodeAccess',
       () => _client.revokeNodeAccess(
         api.RevokeNodeAccessRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
     if (!r.hasResult()) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('revokeNodeAccess');
     }
     return api.NodeRevocationResult.fromBuffer(r.result.writeToBuffer());
   }
@@ -155,13 +176,14 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final r = await _invoke(
+      'getNodeRevocation',
       () => _client.getNodeRevocation(
         api.GetNodeRevocationRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
     if (!r.hasResult()) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('getNodeRevocation');
     }
     return api.NodeRevocationResult.fromBuffer(r.result.writeToBuffer());
   }
@@ -171,6 +193,7 @@ final class GrpcEnrollmentClient
     api.ListRecentLogsRequest request,
     Duration timeout,
   ) => _invoke(
+    'listRecentLogs',
     () => _client.listRecentLogs(request, options: _options(timeout)),
   );
 
@@ -181,7 +204,7 @@ final class GrpcEnrollmentClient
       events.addSync,
       onError: (Object error, StackTrace stack) => events.addErrorSync(
         error is grpc.GrpcError
-            ? ClientCallFailure.fromGrpc(error, maxFailureBytes)
+            ? ClientCallFailure.fromGrpc(error, maxFailureBytes, 'WatchEvents')
             : error,
         stack,
       ),
@@ -203,23 +226,29 @@ final class GrpcEnrollmentClient
     return grpc.CallOptions(timeout: timeout);
   }
 
-  Future<T> _invoke<T>(grpc.ResponseFuture<T> Function() operation) async {
+  Future<T> _invoke<T>(
+    String name,
+    grpc.ResponseFuture<T> Function() operation,
+  ) async {
     try {
       return await operation();
     } on grpc.GrpcError catch (error) {
-      throw ClientCallFailure.fromGrpc(error, maxFailureBytes);
+      throw ClientCallFailure.fromGrpc(error, maxFailureBytes, name);
     }
   }
 
   @override
   Future<api.RuntimeInfo> runtimeInfo(Duration timeout) async {
     final response = await _invoke(
+      'getRuntimeInfo',
       () => _client.getRuntimeInfo(
         api.GetRuntimeInfoRequest(),
         options: _options(timeout),
       ),
     );
-    if (!response.hasRuntime()) throw ClientCallFailure.protocol();
+    if (!response.hasRuntime()) {
+      throw ClientCallFailure.protocol('getRuntimeInfo');
+    }
     return api.RuntimeInfo.fromBuffer(response.runtime.writeToBuffer());
   }
 
@@ -229,6 +258,7 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'getDiagnostics',
       () => _client.getDiagnostics(
         api.GetDiagnosticsRequest(
           profile: api.ProfileRef(profileId: profileId),
@@ -236,23 +266,27 @@ final class GrpcEnrollmentClient
         options: _options(timeout),
       ),
     );
-    if (!response.hasDiagnostics()) throw ClientCallFailure.protocol();
+    if (!response.hasDiagnostics()) {
+      throw ClientCallFailure.protocol('getDiagnostics');
+    }
     return response.diagnostics;
   }
 
   @override
   Future<api.Status> status(Duration timeout) async {
     final response = await _invoke(
+      'getStatus',
       () =>
           _client.getStatus(api.GetStatusRequest(), options: _options(timeout)),
     );
-    if (!response.hasStatus()) throw ClientCallFailure.protocol();
+    if (!response.hasStatus()) throw ClientCallFailure.protocol('getStatus');
     return api.Status.fromBuffer(response.status.writeToBuffer());
   }
 
   @override
   Future<void> connect(api.ConnectRequest request, Duration timeout) async {
     await _invoke(
+      'connect',
       () => _client.connect(
         api.ConnectRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
@@ -266,6 +300,7 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     await _invoke(
+      'disconnect',
       () => _client.disconnect(
         api.DisconnectRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
@@ -277,7 +312,10 @@ final class GrpcEnrollmentClient
   Future<api.ListProfilesResponse> profiles(
     api.ListProfilesRequest request,
     Duration timeout,
-  ) => _invoke(() => _client.listProfiles(request, options: _options(timeout)));
+  ) => _invoke(
+    'listProfiles',
+    () => _client.listProfiles(request, options: _options(timeout)),
+  );
 
   @override
   Future<String> createProfile(
@@ -285,9 +323,12 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'createProfile',
       () => _client.createProfile(request, options: _options(timeout)),
     );
-    if (response.profile.profileId.isEmpty) throw ClientCallFailure.protocol();
+    if (response.profile.profileId.isEmpty) {
+      throw ClientCallFailure.protocol('createProfile');
+    }
     return response.profile.profileId;
   }
 
@@ -297,12 +338,13 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'enroll',
       () => _client.enroll(
         api.EnrollRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasAttempt()) throw ClientCallFailure.protocol();
+    if (!response.hasAttempt()) throw ClientCallFailure.protocol('enroll');
     return api.EnrollmentAttempt.fromBuffer(response.attempt.writeToBuffer());
   }
 
@@ -312,12 +354,15 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'getEnrollmentAttempt',
       () => _client.getEnrollmentAttempt(
         api.GetEnrollmentAttemptRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasAttempt()) throw ClientCallFailure.protocol();
+    if (!response.hasAttempt()) {
+      throw ClientCallFailure.protocol('getEnrollmentAttempt');
+    }
     return api.EnrollmentAttempt.fromBuffer(response.attempt.writeToBuffer());
   }
 
@@ -327,6 +372,7 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'listEnrollmentTargets',
       () => _client.listEnrollmentTargets(
         api.ListEnrollmentTargetsRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
@@ -335,7 +381,7 @@ final class GrpcEnrollmentClient
     if (!response.hasMetadata() ||
         !response.hasPage() ||
         !response.page.hasMetadata()) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('listEnrollmentTargets');
     }
     return api.ListEnrollmentTargetsResponse.fromBuffer(
       response.writeToBuffer(),
@@ -348,12 +394,15 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'selectEnrollmentTarget',
       () => _client.selectEnrollmentTarget(
         api.SelectEnrollmentTargetRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasAttempt()) throw ClientCallFailure.protocol();
+    if (!response.hasAttempt()) {
+      throw ClientCallFailure.protocol('selectEnrollmentTarget');
+    }
     return api.EnrollmentAttempt.fromBuffer(response.attempt.writeToBuffer());
   }
 
@@ -363,12 +412,15 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'cancelEnrollmentAttempt',
       () => _client.cancelEnrollmentAttempt(
         api.CancelEnrollmentAttemptRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasAttempt()) throw ClientCallFailure.protocol();
+    if (!response.hasAttempt()) {
+      throw ClientCallFailure.protocol('cancelEnrollmentAttempt');
+    }
     return api.EnrollmentAttempt.fromBuffer(response.attempt.writeToBuffer());
   }
 
@@ -378,13 +430,14 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'getServerIdentity',
       () => _client.getServerIdentity(
         api.GetServerIdentityRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
     if (!response.hasIdentity() || !response.hasMetadata()) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('getServerIdentity');
     }
     return api.GetServerIdentityResponse.fromBuffer(response.writeToBuffer());
   }
@@ -395,12 +448,15 @@ final class GrpcEnrollmentClient
     Duration timeout,
   ) async {
     final response = await _invoke(
+      'trustServerIdentity',
       () => _client.trustServerIdentity(
         api.TrustServerIdentityRequest.fromBuffer(request.writeToBuffer()),
         options: _options(timeout),
       ),
     );
-    if (!response.hasChange()) throw ClientCallFailure.protocol();
+    if (!response.hasChange()) {
+      throw ClientCallFailure.protocol('trustServerIdentity');
+    }
     return api.ChangeResult.fromBuffer(response.change.writeToBuffer());
   }
 }

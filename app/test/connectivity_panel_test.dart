@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:endlessnet_client_ui/mcp/protocol.dart';
+
 import 'package:endlessnet_client_ui/client/connectivity_client.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -172,11 +174,18 @@ void main() {
       find.textContaining('Последняя подтверждённая ревизия — 8.'),
       findsOneWidget,
     );
+    final journal = UiDiagnostics();
+    UiDiagnostics.active = journal;
+    addTearDown(() => UiDiagnostics.active = null);
     client.application.nodeId = 'foreign';
     await tester.tap(find.text('Проверить DNS'));
     await tester.pumpAndSettle();
     expect(find.text('Не удалось прочитать диагностику DNS.'), findsOneWidget);
     expect(find.textContaining('ревизии 9'), findsNothing);
+    expect(journal.snapshot().single['state'], {
+      'operation': 'dns.getDiagnostics',
+      'reason': 'wrongProfile',
+    });
   });
   test('late DNS response is discarded after rebinding', () async {
     final client = DnsFixture()..value.accountId = 'a';

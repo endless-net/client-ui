@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:math';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -96,7 +98,10 @@ final class RevocationController extends ChangeNotifier {
           runtime.ipcVersion != 0 ||
           (runtime.callerAccess != api.Access.ACCESS_OWNER &&
               runtime.callerAccess != api.Access.ACCESS_ADMINISTRATOR)) {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol(
+          'getRuntimeInfo',
+          'runtimeOrAccessMismatch',
+        );
       }
       final snapshot = await _client.status(_timeout).timeout(_timeout);
       if (!_current(epoch)) {
@@ -106,7 +111,7 @@ final class RevocationController extends ChangeNotifier {
           snapshot.accountId.isEmpty ||
           snapshot.network.id.isEmpty ||
           snapshot.nodeId.isEmpty) {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol('getStatus', 'profileContextMismatch');
       }
       final stored = await _store.readRevocation(
         _profile!.id,
@@ -131,7 +136,10 @@ final class RevocationController extends ChangeNotifier {
           list.metadata.instanceId != _instance ||
           BigInt.parse(list.metadata.revision.toStringUnsigned()) <=
               BigInt.zero) {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol(
+          'listNodeRevocationTargets',
+          'invalidSnapshotMetadata',
+        );
       }
       final seen = <String>{};
       for (final target in list.targets) {
@@ -141,7 +149,10 @@ final class RevocationController extends ChangeNotifier {
             !seen.add(target.nodeId) ||
             BigInt.parse(target.networkRevision.toStringUnsigned()) <=
                 BigInt.zero) {
-          throw ClientCallFailure.protocol();
+          throw ClientCallFailure.protocol(
+            'listNodeRevocationTargets',
+            'invalidTarget',
+          );
         }
       }
       _metadata = list.metadata;
@@ -152,7 +163,8 @@ final class RevocationController extends ChangeNotifier {
       if (stored != null) {
         await _query(epoch);
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('revocation.refresh', error);
       if (_current(epoch)) {
         _ready = false;
         _targets = [];
@@ -192,7 +204,8 @@ final class RevocationController extends ChangeNotifier {
       _correlation =
           record; // Only durable correlation permits the first mutation.
       await _send(epoch);
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('revocation.saveRequest', error);
       if (_current(epoch)) {
         _problem = 'Не удалось сохранить или проверить исходную команду. Новый отзыв не подтверждён.';
       }
@@ -260,6 +273,7 @@ final class RevocationController extends ChangeNotifier {
         await _accept(response, epoch);
       }
     } on ClientCallFailure catch (error) {
+      recordUiFailure('revocation.send', error);
       if (!_current(epoch)) {
         return;
       }
@@ -271,7 +285,8 @@ final class RevocationController extends ChangeNotifier {
           if (_current(epoch)) {
             _correlation = c.resolve();
           }
-        } catch (_) {
+        } catch (error) {
+          recordUiFailure('revocation.saveResult', error);
           /* Keep the unresolved original if the flush failed. */
         }
         _problem =
@@ -279,7 +294,8 @@ final class RevocationController extends ChangeNotifier {
       } else {
         _problem = 'Исход команды неизвестен. Проверьте исходную команду; повтор сохранит ту же регистрацию.';
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('revocation.send', error);
       if (_current(epoch)) {
         _result = null;
         _problem = 'Исход команды неизвестен. Проверьте исходную команду; повтор сохранит ту же регистрацию.';
@@ -302,7 +318,8 @@ final class RevocationController extends ChangeNotifier {
       if (_current(epoch)) {
         await _accept(response, epoch);
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('revocation.query', error);
       if (_current(epoch)) {
         _result = null;
         _problem =
@@ -317,13 +334,13 @@ final class RevocationController extends ChangeNotifier {
         result.commandId != c.commandId ||
         !result.hasTarget() ||
         !listEquals(result.target.writeToBuffer(), c.target.writeToBuffer())) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(null, 'commandBindingMismatch');
     }
     if (result.phase == api.NodeRevocationPhase.NODE_REVOCATION_PHASE_UNKNOWN) {
       if (result.hasAcceptedAt() ||
           result.hasEnforceBy() ||
           result.committedNetworkRevision.toStringUnsigned() != '0') {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol(null, 'inconsistentUnknownResult');
       }
       _result = api.NodeRevocationResult.fromBuffer(result.writeToBuffer());
       _problem = 'Исход команды неизвестен. Проверьте исходную команду.';
@@ -339,7 +356,7 @@ final class RevocationController extends ChangeNotifier {
             const Duration(seconds: 300) ||
         BigInt.parse(result.committedNetworkRevision.toStringUnsigned()) <=
             BigInt.parse(c.target.networkRevision.toStringUnsigned())) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(null, 'invalidCommitReceipt');
     }
     await _store.saveRevocation(c.resolve());
     if (_current(epoch)) {

@@ -1,3 +1,6 @@
+import '../client/call_failure.dart';
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -73,25 +76,33 @@ class _ResourceListState extends State<NetworkResourceList> {
       if (!mounted || _refreshPending) return;
       final ids = _rows.map((row) => row.id).toSet();
       final cursor = r.page.nextPageToken;
-      if (r.page.metadata.instanceId != snapshot.metadata.instanceId ||
-          r.page.metadata.revision != widget.status.metadata.revision ||
-          r.resources.length > 50 ||
-          (cursor.isNotEmpty &&
-              (r.resources.isEmpty || !_tokens.add(cursor))) ||
-          r.resources.any(
-            (row) =>
-                row.networkId != snapshot.network.id ||
-                row.id.isEmpty ||
-                !ids.add(row.id),
-          )) {
-        throw const FormatException('resource snapshot');
+      if (r.page.metadata.instanceId != snapshot.metadata.instanceId) {
+        throw ClientCallFailure.protocol('listResources', 'wrongInstance');
+      }
+      if (r.page.metadata.revision != widget.status.metadata.revision) {
+        throw ClientCallFailure.protocol('listResources', 'revisionMismatch');
+      }
+      if (r.resources.length > 50) {
+        throw ClientCallFailure.protocol('listResources', 'pageTooLarge');
+      }
+      if (cursor.isNotEmpty && (r.resources.isEmpty || !_tokens.add(cursor))) {
+        throw ClientCallFailure.protocol('listResources', 'invalidPageToken');
+      }
+      if (r.resources.any(
+        (row) =>
+            row.networkId != snapshot.network.id ||
+            row.id.isEmpty ||
+            !ids.add(row.id),
+      )) {
+        throw ClientCallFailure.protocol('listResources', 'invalidResource');
       }
       setState(() {
         _rows.addAll(r.resources);
         _next = cursor;
         _loaded = true;
       });
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('resources.list', error);
       if (mounted && !_refreshPending) {
         setState(() {
           _rows.clear();

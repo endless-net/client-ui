@@ -3,12 +3,18 @@ import 'package:grpc/grpc.dart' as grpc;
 
 // Только safe code и producer Failure; raw message/trailers/details не сохраняются.
 final class ClientCallFailure implements Exception {
-  ClientCallFailure._(this.transportCode, this._failure);
+  ClientCallFailure._(
+    this.transportCode,
+    this._failure, [
+    this.operation,
+    this.validation,
+  ]);
 
   factory ClientCallFailure.fromGrpc(
     grpc.GrpcError error,
-    int maxFailureBytes,
-  ) {
+    int maxFailureBytes, [
+    String? operation,
+  ]) {
     api.Failure? selected;
     var count = 0;
     if ((error.details?.length ?? 0) <= 16) {
@@ -42,11 +48,24 @@ final class ClientCallFailure implements Exception {
         }
       }
     }
-    return ClientCallFailure._(error.code, count == 1 ? selected : null);
+    return ClientCallFailure._(
+      error.code,
+      count == 1 ? selected : null,
+      operation,
+    );
   }
 
-  factory ClientCallFailure.protocol() =>
-      ClientCallFailure._(grpc.StatusCode.dataLoss, null);
+  factory ClientCallFailure.protocol([
+    String? operation,
+    String validation = "invalidResponse",
+  ]) => ClientCallFailure._(
+    grpc.StatusCode.dataLoss,
+    null,
+    operation,
+    validation,
+  );
+  final String? operation;
+  final String? validation;
   final int transportCode;
   static bool isAccessDenied(int? transportCode) =>
       transportCode == grpc.StatusCode.permissionDenied ||

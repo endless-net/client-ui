@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 import 'dart:math';
 
@@ -280,7 +282,10 @@ final class EnrollmentController extends ChangeNotifier {
               !_validUuid(attempt.requestId) ||
               attempt.hostname.isEmpty ||
               !_validMetadata(attempt.metadata)) {
-            throw ClientCallFailure.protocol();
+            throw ClientCallFailure.protocol(
+              'getEnrollmentAttempt',
+              'invalidAttemptBinding',
+            );
           }
           final record = EnrollmentCorrelation(
             profileId: bound.id,
@@ -300,12 +305,14 @@ final class EnrollmentController extends ChangeNotifier {
           api.Availability.AVAILABILITY_AVAILABLE) {
         _reason = enrollmentRestriction?.reasonKey ?? 'ui.unsupported';
       }
-    } on CorrelationStoreFailure {
+    } on CorrelationStoreFailure catch (error) {
+      recordUiFailure('enrollment.bind', error);
       if (_current(epoch)) {
         _link = EnrollmentLinkState.unavailable;
         _reason = 'ui.correlation_store_failed';
       }
     } on ClientCallFailure catch (error) {
+      recordUiFailure('enrollment.bind', error);
       if (_current(epoch)) {
         if (error.definiteRejection) {
           _reject(error);
@@ -316,7 +323,8 @@ final class EnrollmentController extends ChangeNotifier {
           _reason = 'ui.client_unavailable';
         }
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('enrollment.bind', error);
       if (_current(epoch)) {
         if (_correlation != null) {
           await _lost(epoch);
@@ -373,7 +381,10 @@ final class EnrollmentController extends ChangeNotifier {
             status.activeProfileId != id ||
             status.metadata.instanceId != before.instanceId ||
             !_revisionAtLeast(status.metadata, before)) {
-          throw ClientCallFailure.protocol();
+          throw ClientCallFailure.protocol(
+            'getStatus',
+            'createdProfileMismatch',
+          );
         }
         _profile = api.Profile(id: id, controlOrigin: _profile!.controlOrigin);
         _status = status;
@@ -410,13 +421,15 @@ final class EnrollmentController extends ChangeNotifier {
         ),
       );
       if (_current(epoch)) await _accept(result, epoch);
-    } on CorrelationStoreFailure {
+    } on CorrelationStoreFailure catch (error) {
+      recordUiFailure('enrollment.start', error);
       if (_current(epoch)) {
         _clearTargets();
         _link = EnrollmentLinkState.unavailable;
         _reason = 'ui.correlation_save_failed';
       }
     } on ClientCallFailure catch (error) {
+      recordUiFailure('enrollment.start', error);
       if (_current(epoch)) {
         if (!saved) {
           _link = EnrollmentLinkState.unavailable;
@@ -427,7 +440,8 @@ final class EnrollmentController extends ChangeNotifier {
           await _lost(epoch);
         }
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('enrollment.start', error);
       if (_current(epoch)) {
         if (saved) {
           await _lost(epoch);
@@ -458,13 +472,15 @@ final class EnrollmentController extends ChangeNotifier {
     _emit();
     try {
       await _recover(epoch, automaticUntil: automaticUntil);
-    } on CorrelationStoreFailure {
+    } on CorrelationStoreFailure catch (error) {
+      recordUiFailure('enrollment.refresh', error);
       if (_current(epoch)) {
         _clearTargets();
         _link = EnrollmentLinkState.unavailable;
         _reason = 'ui.correlation_save_failed';
       }
     } on ClientCallFailure catch (error) {
+      recordUiFailure('enrollment.refresh', error);
       if (_current(epoch)) {
         if (error.definiteRejection) {
           _reject(error);
@@ -472,7 +488,8 @@ final class EnrollmentController extends ChangeNotifier {
           await _lost(epoch);
         }
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('enrollment.refresh', error);
       if (_current(epoch)) await _lost(epoch);
     } finally {
       if (_current(epoch)) {
@@ -526,14 +543,20 @@ final class EnrollmentController extends ChangeNotifier {
           response.targets.length > pageSize ||
           (response.page.nextPageToken.isNotEmpty &&
               response.page.nextPageToken == token)) {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol(
+          'listEnrollmentTargets',
+          'invalidPage',
+        );
       }
       final ids = <(String, String)>{};
       for (final target in response.targets) {
         if (target.accountId.isEmpty ||
             target.networkId.isEmpty ||
             !ids.add((target.accountId, target.networkId))) {
-          throw ClientCallFailure.protocol();
+          throw ClientCallFailure.protocol(
+            'listEnrollmentTargets',
+            'invalidTarget',
+          );
         }
       }
       _targets = response.targets
@@ -545,6 +568,7 @@ final class EnrollmentController extends ChangeNotifier {
       _targetPageSize = pageSize;
       _reason = '';
     } on ClientCallFailure catch (error) {
+      recordUiFailure('enrollment.listTargets', error);
       if (_current(epoch)) {
         if (error.definiteRejection) {
           _reject(error);
@@ -552,7 +576,8 @@ final class EnrollmentController extends ChangeNotifier {
           await _lost(epoch);
         }
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('enrollment.listTargets', error);
       if (_current(epoch)) await _lost(epoch);
     } finally {
       if (_current(epoch)) {
@@ -589,10 +614,13 @@ final class EnrollmentController extends ChangeNotifier {
       accountId: accountId,
       networkId: networkId,
     );
-    await _runAction(() async {
+    await _runAction('enrollment.selectTarget', () async {
       final result = await _client.select(request, _timeout);
       if (result.accountId != accountId || result.networkId != networkId) {
-        throw ClientCallFailure.protocol();
+        throw ClientCallFailure.protocol(
+          'selectEnrollmentTarget',
+          'selectedTargetMismatch',
+        );
       }
       return result;
     });
@@ -605,10 +633,14 @@ final class EnrollmentController extends ChangeNotifier {
       profile: api.ProfileRef(profileId: _correlation!.profileId),
       attemptId: _attempt!.attemptId,
     );
-    await _runAction(() => _client.cancel(request, _timeout));
+    await _runAction(
+      'enrollment.cancelAttempt',
+      () => _client.cancel(request, _timeout),
+    );
   }
 
   Future<void> _runAction(
+    String operation,
     Future<api.EnrollmentAttempt> Function() action,
   ) async {
     final epoch = _epoch;
@@ -619,13 +651,15 @@ final class EnrollmentController extends ChangeNotifier {
     try {
       final result = await _call(action());
       if (_current(epoch)) await _accept(result, epoch);
-    } on CorrelationStoreFailure {
+    } on CorrelationStoreFailure catch (error) {
+      recordUiFailure(operation, error);
       if (_current(epoch)) {
         _clearTargets();
         _link = EnrollmentLinkState.unavailable;
         _reason = 'ui.correlation_save_failed';
       }
     } on ClientCallFailure catch (error) {
+      recordUiFailure(operation, error);
       if (_current(epoch)) {
         if (error.definiteRejection) {
           _reject(error);
@@ -633,7 +667,8 @@ final class EnrollmentController extends ChangeNotifier {
           await _lost(epoch);
         }
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure(operation, error);
       if (_current(epoch)) await _lost(epoch);
     } finally {
       if (_current(epoch)) {
@@ -777,7 +812,8 @@ final class EnrollmentController extends ChangeNotifier {
     _reason = 'ui.enrollment_uncertain';
     try {
       await _rememberRecovery(epoch);
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('enrollment.rememberRecovery', error);
       if (_current(epoch)) _reason = 'ui.correlation_save_failed';
     }
   }
@@ -800,7 +836,8 @@ final class EnrollmentController extends ChangeNotifier {
       if (updated.recoveryDeadline == record.recoveryDeadline) return;
       try {
         await _store.save(updated);
-      } catch (_) {
+      } catch (error) {
+        recordUiFailure('enrollment.saveCorrelation', error);
         throw const CorrelationStoreFailure(
           CorrelationStoreProblem.inaccessible,
         );

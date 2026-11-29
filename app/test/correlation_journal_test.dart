@@ -1,3 +1,4 @@
+import 'package:endlessnet_client_ui/mcp/protocol.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -146,6 +147,9 @@ void main() {
   );
 
   test('controller cannot send Enroll before journal flush or after storage failure', () async {
+    final journal = UiDiagnostics();
+    UiDiagnostics.active = journal;
+    addTearDown(() => UiDiagnostics.active = null);
     final io = MemoryIO()..pendingFlush = Completer<void>();
     final store = JournalCorrelationStore(io, maxBytes: 8192);
     final client = fixture.FakeClient();
@@ -163,6 +167,12 @@ void main() {
     await started;
     expect(client.enrolls, 0);
     expect(c.reasonKey, 'ui.correlation_save_failed');
+    final events = journal.snapshot();
+    expect(events.map((e) => e['state']), contains(equals({
+      'operation': 'correlation.flush',
+      'reason': 'invalidState',
+    })));
+    expect(events.toString(), isNot(contains('raw-flush-diagnostic')));
     await store.close();
     io.failFlush = false;
     final reopened = controller(

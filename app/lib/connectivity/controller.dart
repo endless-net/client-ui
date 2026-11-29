@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -5,6 +7,8 @@ import 'package:flutter/foundation.dart';
 
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
+
+enum _DnsValidation { invalidFailureState, invalidApplicationState }
 
 enum ConnectivityLink { detached, loading, available, unavailable, mismatch }
 
@@ -111,11 +115,11 @@ final class ConnectivityController extends ChangeNotifier {
     _dns = null;
   }
 
-  bool _validDNSResult(api.DnsApplication result, api.Status current) {
+  void _validateDNSResult(api.DnsApplication result, api.Status current) {
     if (result.nodeId != current.nodeId ||
         result.accountId != current.accountId ||
         result.networkId != current.network.id) {
-      return false;
+      throw ConnectivityReadProblem.wrongProfile;
     }
     final target = BigInt.parse(result.targetMapRevision.toStringUnsigned());
     final applied = BigInt.parse(
@@ -124,14 +128,14 @@ final class ConnectivityController extends ChangeNotifier {
     if (target == BigInt.zero ||
         (result.hasLastAppliedMapRevision() &&
             (applied == BigInt.zero || applied > target))) {
-      return false;
+      throw ConnectivityReadProblem.invalidRevision;
     }
     final failed = result.state == api.DnsApplyState.DNS_APPLY_STATE_FAILED;
     if (failed !=
         (result.failure != api.DnsApplyFailure.DNS_APPLY_FAILURE_UNSPECIFIED)) {
-      return false;
+      throw _DnsValidation.invalidFailureState;
     }
-    return switch (result.state) {
+    final valid = switch (result.state) {
       api.DnsApplyState.DNS_APPLY_STATE_APPLIED =>
         result.hasLastAppliedMapRevision() && applied == target,
       api.DnsApplyState.DNS_APPLY_STATE_WITHDRAWN =>
@@ -140,6 +144,7 @@ final class ConnectivityController extends ChangeNotifier {
       api.DnsApplyState.DNS_APPLY_STATE_FAILED => true,
       _ => false,
     };
+    if (!valid) throw _DnsValidation.invalidApplicationState;
   }
 
   Future<void> readDNS() async {
@@ -158,22 +163,30 @@ final class ConnectivityController extends ChangeNotifier {
       final current = _snapshot!;
       final observed = reply.status;
       final application = reply.dns.application;
-      if (!reply.hasMetadata() ||
-          reply.metadata.instanceId != _instance ||
-          observed.metadata != reply.metadata ||
-          BigInt.parse(reply.metadata.revision.toStringUnsigned()) <
-              BigInt.parse(current.metadata.revision.toStringUnsigned()) ||
-          observed.activeProfileId != profile ||
+      if (!reply.hasMetadata()) throw ConnectivityReadProblem.missingMetadata;
+      if (reply.metadata.instanceId != _instance) {
+        throw ConnectivityReadProblem.wrongInstance;
+      }
+      if (observed.metadata != reply.metadata) {
+        throw ConnectivityReadProblem.invalidRevision;
+      }
+      if (BigInt.parse(reply.metadata.revision.toStringUnsigned()) <
+          BigInt.parse(current.metadata.revision.toStringUnsigned())) {
+        throw ConnectivityReadProblem.staleRevision;
+      }
+      if (observed.activeProfileId != profile ||
           observed.nodeId != current.nodeId ||
           observed.network.id != current.network.id ||
-          observed.accountId != current.accountId ||
-          (reply.dns.hasApplication() &&
-              !_validDNSResult(application, current))) {
+          observed.accountId != current.accountId) {
         throw ConnectivityReadProblem.wrongProfile;
       }
+      if (reply.dns.hasApplication()) _validateDNSResult(application, current);
       _dns = api.DnsDiagnostics.fromBuffer(reply.dns.writeToBuffer());
-    } catch (_) {
-      if (!_disposed && token == _dnsRead) dnsUnavailable = true;
+    } catch (error) {
+      if (!_disposed && token == _dnsRead) {
+        recordUiFailure('dns.getDiagnostics', error);
+        dnsUnavailable = true;
+      }
     } finally {
       if (!_disposed && token == _dnsRead) {
         dnsLoading = false;
@@ -268,6 +281,19 @@ final class ConnectivityController extends ChangeNotifier {
         runtime.protocol != 'endlessnet-client-ipc' ||
         runtime.ipcVersion != 0) {
       _clearDNS();
+      recordUiFailure(
+        'connectivity.watchEvents',
+        ClientCallFailure.protocol(
+          'WatchEvents',
+          runtime.instanceId != _instance
+              ? 'wrongInstance'
+              : runtime.contractSha256 != _digest
+              ? 'contractMismatch'
+              : runtime.protocol != 'endlessnet-client-ipc'
+              ? 'protocolMismatch'
+              : 'ipcVersionMismatch',
+        ),
+      );
       _link = ConnectivityLink.mismatch;
       _readFailure = (
         stage: ConnectivityReadStage.runtimeInfo,
@@ -352,6 +378,7 @@ final class ConnectivityController extends ChangeNotifier {
     var sequence = BigInt.zero;
     void failed(Object error) {
       if (!_currentRead(epoch, version)) return;
+      recordUiFailure('connectivity.watchEvents', error);
       _stopWatch();
       _readFailed(error);
       _emit();
@@ -364,16 +391,28 @@ final class ConnectivityController extends ChangeNotifier {
           if (!_currentRead(epoch, version)) return;
           try {
             final next = BigInt.parse(event.sequence.toStringUnsigned());
-            if (next != sequence + BigInt.one ||
-                (sequence == BigInt.zero && !event.hasSnapshot()) ||
-                !event.hasMetadata() ||
-                event.metadata.instanceId != _instance) {
-              throw ClientCallFailure.protocol();
+            if (next != sequence + BigInt.one) {
+              throw ClientCallFailure.protocol('WatchEvents', 'sequenceGap');
+            }
+            if (sequence == BigInt.zero && !event.hasSnapshot()) {
+              throw ClientCallFailure.protocol(
+                'WatchEvents',
+                'missingInitialSnapshot',
+              );
+            }
+            if (!event.hasMetadata()) {
+              throw ConnectivityReadProblem.missingMetadata;
+            }
+            if (event.metadata.instanceId != _instance) {
+              throw ConnectivityReadProblem.wrongInstance;
             }
             sequence = next;
             if (event.hasInvalidated() || event.hasSessionChanged()) return;
             if (!event.hasSnapshot() && !event.hasStatusChanged()) {
-              throw ClientCallFailure.protocol();
+              throw ClientCallFailure.protocol(
+                'WatchEvents',
+                'unexpectedEvent',
+              );
             }
             final runtime = event.hasSnapshot()
                 ? event.snapshot.runtime
@@ -387,7 +426,10 @@ final class ConnectivityController extends ChangeNotifier {
                 ? event.snapshot.status
                 : event.statusChanged;
             if (event.metadata != value.metadata) {
-              throw ClientCallFailure.protocol();
+              throw ClientCallFailure.protocol(
+                'WatchEvents',
+                'metadataMismatch',
+              );
             }
             _acceptStatus(runtime, value);
             _timer?.cancel();
@@ -399,7 +441,8 @@ final class ConnectivityController extends ChangeNotifier {
           }
         },
         onError: failed,
-        onDone: () => failed(ClientCallFailure.protocol()),
+        onDone: () =>
+            failed(ClientCallFailure.protocol('WatchEvents', 'streamClosed')),
       );
     } catch (error) {
       failed(error);
@@ -458,13 +501,21 @@ final class ConnectivityController extends ChangeNotifier {
       }
       return 'acknowledged';
     } on ClientCallFailure catch (error) {
+      recordUiFailure(
+        connect ? 'connectivity.connect' : 'connectivity.disconnect',
+        error,
+      );
       if (_current(epoch)) {
         _failure = error.failure;
         _uncertain = !error.definiteRejection;
         _emit();
       }
       return error.definiteRejection ? 'rejected' : 'outcomeUnknown';
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure(
+        connect ? 'connectivity.connect' : 'connectivity.disconnect',
+        error,
+      );
       if (_current(epoch)) {
         _uncertain = true;
         _emit();

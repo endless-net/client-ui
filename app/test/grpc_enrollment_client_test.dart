@@ -376,6 +376,7 @@ void main() {
         );
         fail('deadline did not terminate the call');
       } on ClientCallFailure catch (error) {
+        expect(error.operation,'enroll');
         expect(error.transportCode, grpc.StatusCode.deadlineExceeded);
         expect(error.definiteRejection, false);
       }

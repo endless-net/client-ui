@@ -60,11 +60,11 @@ final class WindowsMcp extends ChangeNotifier {
     },
   });
 
-  void restore() => _open(() => _restore());
+  void restore() => _open('mcp.restore', () => _restore());
 
-  void enable() => _open(() => _enable());
+  void enable() => _open('mcp.enable', () => _enable());
 
-  void _open(Pointer<Utf8> Function() open) {
+  void _open(String operation, Pointer<Utf8> Function() open) {
     _clearSessions();
     unavailable = false;
     revokeFailed = false;
@@ -80,7 +80,8 @@ final class WindowsMcp extends ChangeNotifier {
           (_) => _poll(),
         );
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure(operation, error);
       unavailable = true;
     }
     notifyListeners();
@@ -92,7 +93,8 @@ final class WindowsMcp extends ChangeNotifier {
       _clearSessions();
       unavailable = false;
       revokeFailed = false;
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('mcp.revoke', error);
       revokeFailed = true;
     }
     notifyListeners();

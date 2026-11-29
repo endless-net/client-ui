@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -242,12 +244,25 @@ final class UiSession {
     }
   }
 
+  static Future<void> _closeResource(
+    String operation,
+    Future<void> Function()? close,
+  ) async {
+    try {
+      await close?.call();
+    } catch (error) {
+      recordUiFailure(operation, error);
+      rethrow;
+    }
+  }
+
   static Future<UiSession> open(
     UiRuntimePlatform platform, {
     required bool Function() cancelled,
   }) async {
     UiClientConnection? connection;
     UiCorrelationStorage? storage;
+    var operation = 'session.readConfig';
     void current() {
       if (cancelled()) throw const UiStartupCancelled();
     }
@@ -256,18 +271,21 @@ final class UiSession {
       current();
       final config = await platform.readConfig();
       current();
+      operation = 'session.connect';
       connection = await platform.connect(config);
       current();
+      operation = 'session.openStorage';
       storage = await platform.openStorage(config);
       current();
       return UiSession._(config, platform, connection, storage);
-    } catch (_) {
+    } catch (error) {
+      if (error is! UiStartupCancelled) recordUiFailure(operation, error);
       // Close every successfully acquired resource even if another close fails.
       try {
         try {
-          await connection?.close();
+          await _closeResource('session.closeConnection', connection?.close);
         } finally {
-          await storage?.close();
+          await _closeResource('session.closeStorage', storage?.close);
         }
       } catch (_) {
         throw const UiCleanupFailure();
@@ -339,9 +357,9 @@ final class UiSession {
     sessionLogin?.dispose();
     return _closing = () async {
       try {
-        await _connection.close();
+        await _closeResource('session.closeConnection', _connection.close);
       } finally {
-        await _storage.close();
+        await _closeResource('session.closeStorage', _storage.close);
       }
     }();
   }

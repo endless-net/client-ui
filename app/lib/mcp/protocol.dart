@@ -1,5 +1,11 @@
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
+
+import '../client/call_failure.dart';
+import '../client/correlation_journal.dart';
+import '../client/windows_pipe_config.dart';
 
 import 'recovery_log.dart';
 
@@ -31,8 +37,63 @@ const _clientLogArguments = {
   'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
 };
 
+void recordUiFailure(String operation, Object error) =>
+    UiDiagnostics.active?.failure(operation, error);
+
 final class UiDiagnostics {
-  final recovery = RecoveryLog();
+  static UiDiagnostics? active;
+  late final recovery = RecoveryLog(onFailure: failure);
+  final _lastFailure = <String, (String, DateTime)>{};
+
+  void failure(String operation, Object error) {
+    final state = <String, Object?>{
+      'operation': operation,
+      'reason': switch (error) {
+        ClientCallFailure() => error.validation ?? 'rpc',
+        CorrelationStoreFailure() => error.problem.name,
+        WindowsPipeFailure() => error.problem.name,
+        TimeoutException() => 'timeout',
+        FileSystemException() => 'filesystem',
+        OSError() => 'os',
+        FormatException() => 'invalidFormat',
+        Enum() => error.name,
+        StateError() => switch (error.message) {
+          'snapshot' ||
+          'snapshot rollback' ||
+          'profile changed' ||
+          'profile' ||
+          'correlation' ||
+          'request UUID' ||
+          'attempt binding' => error.message,
+          'MCP is unavailable' => 'bridgeUnavailable',
+          'MCP revoke failed' => 'revokeRejected',
+          _ => 'invalidState',
+        },
+        ArgumentError() => 'invalidArgument',
+        TypeError() => 'invalidType',
+        UnsupportedError() => 'unsupported',
+        _ => 'unexpectedError',
+      },
+      if (error is ClientCallFailure) ...{
+        if (error.validation == null) 'rpcCode': error.transportCode,
+        'rpc': ?error.operation,
+        'failureCode': ?error.failure?.code.name,
+      },
+      if (error is OSError) 'osCode': error.errorCode,
+      if (error is FileSystemException) 'osCode': ?error.osError?.errorCode,
+    };
+    final now = DateTime.now().toUtc();
+    final signature = jsonEncode(state);
+    final last = _lastFailure[operation];
+    if (last != null &&
+        last.$1 == signature &&
+        now.difference(last.$2) < const Duration(minutes: 1)) {
+      return;
+    }
+    _lastFailure[operation] = (signature, now);
+    record(operation.split('.').first, 'failed', state);
+  }
+
   final _entries = ListQueue<Json>();
   int _sequence = 0;
 

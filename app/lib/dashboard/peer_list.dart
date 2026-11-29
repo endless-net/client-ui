@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -67,18 +69,22 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             .timeout(widget.timeout);
         if (!mounted) return;
         if (response.snapshotState !=
-                api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT ||
-            response.mapRevision != snapshot.agent.mapRevision ||
-            response.targetMapRevision != snapshot.agent.targetMapRevision ||
-            response.page.metadata.instanceId != snapshot.metadata.instanceId ||
-            BigInt.parse(
-                  response.page.metadata.revision.toStringUnsigned(),
-                ).compareTo(
-                  BigInt.parse(snapshot.metadata.revision.toStringUnsigned()),
-                ) <
-                0 ||
-            (token.isNotEmpty && response.page.nextPageToken == token)) {
-          throw ClientCallFailure.protocol();
+            api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
+          throw ClientCallFailure.protocol('listPeers', 'snapshotNotCurrent');
+        }
+        if (response.mapRevision != snapshot.agent.mapRevision ||
+            response.targetMapRevision != snapshot.agent.targetMapRevision) {
+          throw ClientCallFailure.protocol('listPeers', 'mapRevisionMismatch');
+        }
+        if (response.page.metadata.instanceId != snapshot.metadata.instanceId) {
+          throw ClientCallFailure.protocol('listPeers', 'wrongInstance');
+        }
+        if (BigInt.parse(response.page.metadata.revision.toStringUnsigned()) <
+            BigInt.parse(snapshot.metadata.revision.toStringUnsigned())) {
+          throw ClientCallFailure.protocol('listPeers', 'staleRevision');
+        }
+        if (token.isNotEmpty && response.page.nextPageToken == token) {
+          throw ClientCallFailure.protocol('listPeers', 'repeatedPageToken');
         }
         peers.addAll(response.peers);
         token = response.page.nextPageToken;
@@ -92,7 +98,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         _failed = false;
         _loading = false;
       });
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('peers.list', error);
       if (!mounted) return;
       setState(() {
         _peers.clear();

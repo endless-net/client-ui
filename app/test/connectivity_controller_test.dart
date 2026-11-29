@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:endlessnet_client_ui/mcp/protocol.dart';
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/client/call_failure.dart';
 import 'package:endlessnet_client_ui/client/connectivity_client.dart';
@@ -124,6 +126,9 @@ final class StreamingFixture extends ConnectivityFixture {
 
 void main() {
   test('same-revision transitions arrive in order; a sequence gap revokes freshness', () async {
+    final journal = UiDiagnostics();
+    UiDiagnostics.active = journal;
+    addTearDown(() => UiDiagnostics.active = null);
     final client = StreamingFixture();
     final c = controller(client);
     addTearDown(c.dispose);
@@ -162,6 +167,11 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(c.fresh, isFalse);
     expect(client.events.hasListener, isFalse);
+    expect(journal.snapshot().single['state'], {
+      'operation': 'connectivity.watchEvents',
+      'reason': 'sequenceGap',
+      'rpc': 'WatchEvents',
+    });
     await client.events.close();
   });
   test(

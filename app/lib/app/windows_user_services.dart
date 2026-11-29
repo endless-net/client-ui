@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -44,7 +46,8 @@ final class WindowsUserStateDirectory {
         library,
         Pointer.fromAddress(address),
       );
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('storage.openDirectory', error);
       throw const CorrelationStoreFailure(CorrelationStoreProblem.inaccessible);
     }
   }
@@ -131,13 +134,15 @@ Future<bool> openWindowsBrowser(Uri url, String libraryPath) async {
       final uri = text.toNativeUtf16(allocator: calloc);
       final error = calloc<Uint32>();
       try {
-        return open(uri, error) != 0;
+        if (open(uri, error) == 0) throw OSError('browser launch', error.value);
+        return true;
       } finally {
         calloc.free(uri);
         calloc.free(error);
       }
     });
-  } catch (_) {
+  } catch (error) {
+    recordUiFailure('enrollment.openBrowser', error);
     return false;
   }
 }

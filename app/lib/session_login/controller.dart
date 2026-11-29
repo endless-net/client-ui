@@ -1,3 +1,5 @@
+import '../mcp/protocol.dart' show recordUiFailure;
+
 import 'dart:async';
 import 'dart:math';
 
@@ -135,7 +137,7 @@ final class SessionLoginController extends ChangeNotifier {
         _metadata != null &&
             BigInt.parse(value.revision.toStringUnsigned()) <
                 BigInt.parse(_metadata!.revision.toStringUnsigned())) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(null, 'invalidSnapshotMetadata');
     }
     _metadata = api.SnapshotMetadata.fromBuffer(value.writeToBuffer());
   }
@@ -154,7 +156,10 @@ final class SessionLoginController extends ChangeNotifier {
         capability.length != 1 ||
         capability.single.restriction.availability !=
             api.Availability.AVAILABILITY_AVAILABLE) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(
+        'getRuntimeInfo',
+        'loginCapabilityMismatch',
+      );
     }
     final status = await _client.status(_timeout).timeout(_timeout);
     if (!_current(epoch)) return;
@@ -162,10 +167,10 @@ final class SessionLoginController extends ChangeNotifier {
         status.metadata.instanceId != _instance ||
         status.activeProfileId != _profile!.id ||
         status.nodeId.isEmpty) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('getStatus', 'profileContextMismatch');
     }
     if (_node.isNotEmpty && _node != status.nodeId) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('getStatus', 'nodeChanged');
     }
     _node = status.nodeId;
     _registered = true;
@@ -174,7 +179,7 @@ final class SessionLoginController extends ChangeNotifier {
         .timeout(_timeout);
     if (!_current(epoch)) return;
     if (!response.hasSession() || !response.hasMetadata()) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol('getSession', 'missingSessionMetadata');
     }
     _checkMetadata(response.metadata);
     _session = api.Session.fromBuffer(response.session.writeToBuffer());
@@ -184,7 +189,7 @@ final class SessionLoginController extends ChangeNotifier {
     );
     if (!_current(epoch)) return;
     if (_correlation != null && _correlation!.nodeId != _node) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(null, 'storedNodeMismatch');
     }
     if (_correlation == null && response.hasLoginAttempt()) {
       final a = response.loginAttempt;
@@ -238,7 +243,10 @@ final class SessionLoginController extends ChangeNotifier {
                 !fresh.loginAttempt.createdAt.toDateTime().isAfter(
                   a.createdAt.toDateTime(),
                 )) {
-              throw ClientCallFailure.protocol();
+              throw ClientCallFailure.protocol(
+                'getSession',
+                'replacementAttemptMismatch',
+              );
             }
             _checkMetadata(fresh.metadata);
             _validateAttempt(fresh.loginAttempt, fresh.loginAttempt.requestId);
@@ -279,12 +287,14 @@ final class SessionLoginController extends ChangeNotifier {
     try {
       await _readContext(epoch);
       if (_current(epoch)) _ready = true;
-    } on ClientCallFailure {
+    } on ClientCallFailure catch (error) {
+      recordUiFailure('login.refresh', error);
       if (_current(epoch)) {
         _ready = false;
         _problem = 'Не удалось проверить сессию. Повторите проверку подключения к службе.';
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('login.refresh', error);
       if (_current(epoch)) {
         _problem = 'Не удалось прочитать сохранённый вход. Запрос не заменён.';
       }
@@ -323,7 +333,7 @@ final class SessionLoginController extends ChangeNotifier {
           requestId: _requestId(),
         );
         if (c.requestId == _correlation?.requestId) {
-          throw ClientCallFailure.protocol();
+          throw ClientCallFailure.protocol(null, 'repeatedRequestId');
         }
         await _store.saveSessionLogin(c);
         if (!_current(epoch)) return;
@@ -350,7 +360,8 @@ final class SessionLoginController extends ChangeNotifier {
         _accept(result);
         _ready = true;
       }
-    } catch (_) {
+    } catch (error) {
+      recordUiFailure('login.start', error);
       if (_current(epoch)) {
         _ready = false;
         _problem = 'Исход входа не подтверждён. Проверьте сохранённый запрос; новый автоматически не создаётся.';
@@ -385,7 +396,7 @@ final class SessionLoginController extends ChangeNotifier {
                   api.SessionState.SESSION_STATE_ACTIVE,
                   api.SessionState.SESSION_STATE_EXPIRED,
                 ].contains(a.session.state))) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(null, 'invalidLoginAttempt');
     }
   }
 
@@ -397,7 +408,7 @@ final class SessionLoginController extends ChangeNotifier {
         (old.attemptId != a.attemptId ||
             old.createdAt != a.createdAt ||
             old.deadline != a.deadline)) {
-      throw ClientCallFailure.protocol();
+      throw ClientCallFailure.protocol(null, 'attemptIdentityChanged');
     }
     _checkMetadata(a.metadata);
     _attempt = api.SessionLoginAttempt.fromBuffer(a.writeToBuffer());
