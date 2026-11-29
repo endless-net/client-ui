@@ -54,8 +54,11 @@ final class UpdateController extends ChangeNotifier {
     );
   }
 
-  void _show(UpdateStatus value) {
+  Map<String, Object?>? failureDetails;
+
+  void _show(UpdateStatus value, [Map<String, Object?>? failure]) {
     if (_disposed) return;
+    failureDetails = failure;
     status = value;
     notifyListeners();
   }
@@ -70,13 +73,16 @@ final class UpdateController extends ChangeNotifier {
     _busy = true;
     final selection = _selection;
     _show(UpdateStatus.checking);
+    var operation = 'validateTarget';
     try {
       final target = _targetTag.isEmpty ? null : ReleaseVersion(_targetTag);
       if (target != null && _targetTag != 'v${target.text}') {
-        throw const UpdateFailure();
+        throw const UpdateFailure(UpdateFailureReason.invalidVersion);
       }
+      operation = 'lookupRelease';
       final latest = await source.lookup(target: target);
       if (_disposed || selection != _selection) return;
+      operation = 'readInstalledVersion';
       if (latest.version.compareTo(current) > 0 &&
           await _alreadyInstalled(latest)) {
         if (selection != _selection) return;
@@ -87,10 +93,10 @@ final class UpdateController extends ChangeNotifier {
       if (selection != _selection) return;
       release = latest.version.compareTo(current) > 0 ? latest : null;
       _show(release == null ? UpdateStatus.current : UpdateStatus.available);
-    } catch (_) {
+    } catch (error) {
       if (selection != _selection) return;
       release = null;
-      _show(UpdateStatus.failed);
+      _show(UpdateStatus.failed, updateFailureDetails(operation, error));
     } finally {
       _busy = false;
       if (!_disposed && selection != _selection) unawaited(check());
@@ -113,6 +119,7 @@ final class UpdateController extends ChangeNotifier {
     final selection = _selection;
     final selected = release!;
     _show(UpdateStatus.installing);
+    var operation = 'readInstalledVersion';
     try {
       if (await _alreadyInstalled(selected)) {
         if (selection != _selection) return;
@@ -120,8 +127,10 @@ final class UpdateController extends ChangeNotifier {
         return;
       }
       if (_disposed || selection != _selection) return;
+      operation = 'runInstaller';
       final code = await install(selected);
       if (selection != _selection) return;
+      operation = 'readInstalledVersion';
       final result = switch (code) {
         0 => UpdateStatus.completed,
         3010 || 1641 => UpdateStatus.restart,
@@ -130,9 +139,19 @@ final class UpdateController extends ChangeNotifier {
               ? UpdateStatus.completed
               : UpdateStatus.failed,
       };
-      if (selection == _selection) _show(result);
-    } catch (_) {
-      if (selection == _selection) _show(UpdateStatus.failed);
+      if (selection == _selection)
+        _show(
+          result,
+          result == UpdateStatus.failed
+              ? updateFailureDetails(
+                  'runInstaller',
+                  UpdateFailure(UpdateFailureReason.processExit, code),
+                )
+              : null,
+        );
+    } catch (error) {
+      if (selection == _selection)
+        _show(UpdateStatus.failed, updateFailureDetails(operation, error));
     } finally {
       _busy = false;
       if (!_disposed && selection != _selection) unawaited(check());

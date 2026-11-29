@@ -3,16 +3,52 @@ import 'dart:convert';
 import 'dart:io';
 
 final class UpdateFailure implements Exception {
-  const UpdateFailure();
+  const UpdateFailure([
+    this.reason = UpdateFailureReason.invalidMetadata,
+    this.code,
+  ]);
+  final UpdateFailureReason reason;
+  final int? code;
 }
+
+enum UpdateFailureReason {
+  invalidMetadata,
+  invalidVersion,
+  httpStatus,
+  processExit,
+  closed,
+  responseTooLarge,
+  versionMismatch,
+}
+
+Map<String, Object?> updateFailureDetails(String operation, Object error) => {
+  'operation': operation,
+  'reason': switch (error) {
+    UpdateFailure() => error.reason.name,
+    TimeoutException() => 'timeout',
+    HandshakeException() => 'tlsHandshake',
+    SocketException() => 'socketFailure',
+    ProcessException() => 'processFailure',
+    UnsupportedError() => 'unsupported',
+    FileSystemException() => 'fileSystemFailure',
+    HttpException() => 'httpProtocol',
+    FormatException() => 'invalidFormat',
+    _ => 'unexpectedError',
+  },
+  if (error is UpdateFailure && error.code != null) 'code': error.code,
+  if (error is SocketException && error.osError != null)
+    'code': error.osError!.errorCode,
+  if (error is ProcessException) 'code': error.errorCode,
+};
 
 final class ReleaseVersion implements Comparable<ReleaseVersion> {
   ReleaseVersion(String value) : text = value.replaceFirst(RegExp(r'^v'), '') {
     if (!RegExp(r'^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$').hasMatch(text)) {
-      throw const UpdateFailure();
+      throw const UpdateFailure(UpdateFailureReason.invalidVersion);
     }
     parts = text.split('.').map(int.parse).toList();
-    if (parts[1] > 255 || parts[2] > 65535) throw const UpdateFailure();
+    if (parts[1] > 255 || parts[2] > 65535)
+      throw const UpdateFailure(UpdateFailureReason.invalidVersion);
   }
   final String text;
   late final List<int> parts;
@@ -99,14 +135,14 @@ final class GitHubReleases implements ReleaseSource {
     final response = await request.close().timeout(metadataTimeout);
     if (response.statusCode == 200) return response;
     await response.listen((_) {}).cancel();
-    throw const UpdateFailure();
+    throw UpdateFailure(UpdateFailureReason.httpStatus, response.statusCode);
   }
 
   Future<T> _operation<T>(
     Duration budget,
     Future<T> Function(HttpClient) action,
   ) async {
-    if (_closed) throw const UpdateFailure();
+    if (_closed) throw const UpdateFailure(UpdateFailureReason.closed);
     final client = _clientFactory()..connectionTimeout = metadataTimeout;
     _clients.add(client);
     var expired = false;
@@ -116,8 +152,12 @@ final class GitHubReleases implements ReleaseSource {
     });
     try {
       final value = await action(client);
-      if (expired || _closed) throw const UpdateFailure();
+      if (expired) throw TimeoutException(null);
+      if (_closed) throw const UpdateFailure(UpdateFailureReason.closed);
       return value;
+    } catch (_) {
+      if (expired) throw TimeoutException(null);
+      rethrow;
     } finally {
       timer.cancel();
       _clients.remove(client);
@@ -138,13 +178,13 @@ final class GitHubReleases implements ReleaseSource {
         final bytes = <int>[];
         await for (final chunk in response.timeout(metadataTimeout)) {
           if (bytes.length + chunk.length > 512 * 1024) {
-            throw const UpdateFailure();
+            throw const UpdateFailure(UpdateFailureReason.responseTooLarge);
           }
           bytes.addAll(chunk);
         }
         final release = WindowsRelease.decode(utf8.decode(bytes));
         if (target != null && release.version.compareTo(target) != 0) {
-          throw const UpdateFailure();
+          throw const UpdateFailure(UpdateFailureReason.versionMismatch);
         }
         return release;
       });

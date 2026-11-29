@@ -137,6 +137,99 @@ class Client implements HttpClient {
 }
 
 void main() {
+  test(
+    'update failures identify the failing operation without raw errors',
+    () async {
+      final source = Source();
+      var readFails = true;
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        source,
+        (_) async => 1603,
+        installedVersion: () async {
+          if (readFails) throw TimeoutException('private-fixture');
+          return ReleaseVersion('0.3.0');
+        },
+      );
+      addTearDown(controller.dispose);
+      controller.selectTarget('p', 'a', 'private-fixture');
+      await controller.check();
+      expect(controller.failureDetails, {
+        'operation': 'validateTarget',
+        'reason': 'invalidVersion',
+      });
+      controller.selectTarget('p', 'a', '');
+      source.fetch = () async =>
+          throw UpdateFailure(UpdateFailureReason.httpStatus, 503);
+      await controller.check();
+      expect(controller.failureDetails, {
+        'operation': 'lookupRelease',
+        'reason': 'httpStatus',
+        'code': 503,
+      });
+      source.fetch = () async => release();
+      await controller.check();
+      expect(controller.failureDetails, {
+        'operation': 'readInstalledVersion',
+        'reason': 'timeout',
+      });
+      readFails = false;
+      await controller.check();
+      expect(controller.failureDetails, isNull);
+      await controller.update();
+      expect(controller.failureDetails, {
+        'operation': 'runInstaller',
+        'reason': 'processExit',
+        'code': 1603,
+      });
+    },
+  );
+
+  testWidgets(
+    'failed release lookup exposes operation and HTTP status in UI logs',
+    (tester) async {
+      final source = Source()
+        ..fetch = () async =>
+            throw const UpdateFailure(UpdateFailureReason.httpStatus, 403);
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        source,
+        (_) async => 0,
+      );
+      await tester.pumpWidget(
+        MainApp(
+          dashboardStore: const BoardStore(null),
+          platform: UnavailableClient(),
+          openUpdates: () async => controller,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Настройки приложения'));
+      await tester.pumpAndSettle();
+      final logsButton = find.text('Журналы');
+      await tester.ensureVisible(logsButton);
+      await tester.tap(logsButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Интерфейс'));
+      await tester.pumpAndSettle();
+      final list = find.byKey(const PageStorageKey('ui-logs'));
+      await tester.scrollUntilVisible(
+        find.text('updates \u00b7 failed'),
+        220,
+        scrollable: find.descendant(
+          of: list,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      await tester.tap(find.text('updates \u00b7 failed'));
+      await tester.pumpAndSettle();
+      expect(find.text('operation: lookupRelease'), findsOneWidget);
+      expect(find.text('reason: httpStatus'), findsOneWidget);
+      expect(find.text('code: 403'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   test('pinned release lookup rejects metadata for another stable MSI', () async {
     var tag = 'v0.5.0';
     final client = Client((_) async => Response(
@@ -368,7 +461,9 @@ void main() {
     ]) {
       final client = Client((_) async => response);
       final source = GitHubReleases(clientFactory: () => client);
-      await expectLater(source.lookup(), throwsA(anything));
+      await expectLater(source.lookup(), throwsA(isA<UpdateFailure>()
+        .having((e) => e.reason, 'reason', response.statusCode == 200 ? UpdateFailureReason.responseTooLarge : UpdateFailureReason.httpStatus)
+        .having((e) => e.code, 'code',response.statusCode == 200 ? null : response.statusCode)));
       expect(client.closed, isTrue);
       source.close();
     }

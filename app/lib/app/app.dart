@@ -18,6 +18,7 @@ import '../connectivity/controller.dart';
 import '../connectivity/panel.dart';
 import '../session_login/panel.dart';
 import '../update/controller.dart';
+import '../update/releases.dart';
 import '../update/panel.dart';
 import '../mcp/protocol.dart';
 import '../mcp/recovery_log.dart';
@@ -94,8 +95,12 @@ class _MainAppState extends State<MainApp> {
       updates.addListener(_observeUpdates);
       _syncWindowsUpdateTarget();
       updates.start();
-    } catch (_) {
-      _diagnostics.record('updates', 'unavailable');
+    } catch (error) {
+      _diagnostics.record(
+        'updates',
+        'unavailable',
+        updateFailureDetails('openUpdates', error),
+      );
       if (mounted && !_closing) setState(() => _updatesUnavailable = true);
     }
   }
@@ -343,8 +348,10 @@ class _MainAppState extends State<MainApp> {
     _diagnostics.record('enrollment', 'stateChanged', state);
   }
 
-  void _observeUpdates() =>
-      _diagnostics.record('updates', _updates!.status.name);
+  void _observeUpdates() {
+    final updates = _updates!;
+    _diagnostics.record('updates', updates.status.name, updates.failureDetails);
+  }
 
   Future<api.ListRecentLogsResponse?> _readServiceLogs(String pageToken) async {
     final session = _session;

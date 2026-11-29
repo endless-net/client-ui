@@ -4,7 +4,7 @@ import 'controller.dart';
 import 'releases.dart';
 
 Future<UpdateController> openWindowsUpdates() async {
-  if (!Platform.isWindows) throw const UpdateFailure();
+  if (!Platform.isWindows) throw UnsupportedError('Windows updates');
   final script =
       '${File(Platform.resolvedExecutable).parent.path}\\install-update.ps1';
   final powershell =
@@ -17,7 +17,8 @@ Future<UpdateController> openWindowsUpdates() async {
       '-Mode',
       'Info',
     ]).timeout(const Duration(seconds: 30));
-    if (info.exitCode != 0) throw const UpdateFailure();
+    if (info.exitCode != 0)
+      throw UpdateFailure(UpdateFailureReason.processExit, info.exitCode);
     return ReleaseVersion((info.stdout as String).trim());
   }
 
