@@ -34,32 +34,27 @@ final class ConnectivityController extends ChangeNotifier {
     required String expectedContractSha256,
     required String expectedInstanceId,
     required Duration readTimeout,
-    required Duration pollInterval,
-    this.automaticPolling = true,
   }) : _digest = expectedContractSha256,
        _instance = expectedInstanceId,
-       _timeout = readTimeout,
-       _interval = pollInterval {
+       _timeout = readTimeout {
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(_digest) ||
         _digest == '0' * 64 ||
         _instance.isEmpty ||
         _timeout <= Duration.zero ||
-        _timeout > const Duration(seconds: 30) ||
-        _interval < const Duration(seconds: 1) ||
-        _interval > const Duration(seconds: 30)) {
+        _timeout > const Duration(seconds: 30)) {
       throw ArgumentError('Invalid connectivity configuration');
     }
   }
 
   final ConnectivityClient _client;
   final String _digest, _instance;
-  final Duration _timeout, _interval;
-  final bool automaticPolling;
+  final Duration _timeout;
+  StreamSubscription<api.WatchEventsResponse>? _subscription;
+  Completer<void>? _firstSnapshot;
   api.Profile? _profile;
   api.RuntimeInfo? _runtime;
   api.Status? _snapshot;
   api.Failure? _failure;
-  Future<void>? _reading;
   Timer? _timer;
   var _epoch = 0;
   var _readVersion = 0;
@@ -235,9 +230,7 @@ final class ConnectivityController extends ChangeNotifier {
     if (_disposed) return;
     _clearDNS();
     final epoch = ++_epoch;
-    ++_readVersion;
-    _timer?.cancel();
-    _timer = null;
+    _stopWatch();
     _profile = api.Profile.fromBuffer(profile.writeToBuffer());
     _runtime = null;
     _snapshot = null;
@@ -247,13 +240,9 @@ final class ConnectivityController extends ChangeNotifier {
     _uncertain = false;
     _mutating = false;
     _hadDeviceContext = false;
-    _reading = null;
     _link = ConnectivityLink.loading;
     _emit();
     await _read(epoch);
-    if (_current(epoch) && automaticPolling) {
-      _timer = Timer.periodic(_interval, (_) => unawaited(refresh()));
-    }
   }
 
   Future<void> refresh() {
@@ -263,98 +252,159 @@ final class ConnectivityController extends ChangeNotifier {
 
   Future<void> resume() async {
     if (_disposed) return Future.value();
-    ++_readVersion;
+    _stopWatch();
     _fresh = false;
     _emit();
-    await _reading;
-    if (!_disposed) await refresh();
+    await refresh();
   }
 
   Future<void> _read(int epoch) {
-    if (_reading != null) return _reading!;
-    final operation = _fetch(epoch, _readVersion);
-    _reading = operation;
-    return operation.whenComplete(() {
-      if (_current(epoch) && identical(_reading, operation)) _reading = null;
-    });
+    return _firstSnapshot?.future ?? _watch(epoch);
   }
 
-  Future<void> _fetch(int epoch, int version) async {
-    var stage = ConnectivityReadStage.runtimeInfo;
-    try {
-      final runtime = await _client.runtimeInfo(_timeout).timeout(_timeout);
-      if (!_currentRead(epoch, version)) return;
-      if (runtime.instanceId != _instance ||
-          runtime.contractSha256 != _digest ||
-          runtime.protocol != 'endlessnet-client-ipc' ||
-          runtime.ipcVersion != 0) {
-        _clearDNS();
-        _link = ConnectivityLink.mismatch;
-        _readFailure = (
-          stage: stage,
-          problem: ConnectivityReadProblem.runtimeMismatch,
-          rpcCode: null,
-        );
-        _runtime = null;
-        _snapshot = null;
-        _fresh = false;
-        return;
-      }
-      stage = ConnectivityReadStage.status;
-      final value = await _client.status(_timeout).timeout(_timeout);
-      if (!_currentRead(epoch, version)) return;
-      final revision = BigInt.parse(value.metadata.revision.toStringUnsigned());
-      final previous = _snapshot?.metadata;
-      if (!value.hasMetadata()) throw ConnectivityReadProblem.missingMetadata;
-      if (value.metadata.instanceId != _instance) {
-        throw ConnectivityReadProblem.wrongInstance;
-      }
-      if (revision == BigInt.zero) {
-        throw ConnectivityReadProblem.invalidRevision;
-      }
-      if (previous != null &&
-          revision < BigInt.parse(previous.revision.toStringUnsigned())) {
-        throw ConnectivityReadProblem.staleRevision;
-      }
-      if (value.activeProfileId != _profile!.id) {
-        throw ConnectivityReadProblem.wrongProfile;
-      }
-      final old = _snapshot;
-      if (runtime.callerAccess != api.Access.ACCESS_OWNER ||
-          old?.metadata.revision != value.metadata.revision ||
-          old?.mapRevision != value.mapRevision ||
-          old?.connectionPhase != value.connectionPhase ||
-          old?.accountId != value.accountId ||
-          old?.nodeId != value.nodeId ||
-          old?.network.id != value.network.id) {
-        _clearDNS();
-      }
-      _runtime = api.RuntimeInfo.fromBuffer(runtime.writeToBuffer());
-      _snapshot = api.Status.fromBuffer(value.writeToBuffer());
-      _hadDeviceContext = _hadDeviceContext || value.nodeId.isNotEmpty;
-      _fresh = true;
-      _link = ConnectivityLink.available;
-      _readFailure = null;
-      _uncertain = false;
-    } catch (error) {
-      if (_currentRead(epoch, version)) {
-        _fresh = false;
-        _clearDNS();
-        _link = ConnectivityLink.unavailable;
-        _readFailure = (
-          stage: stage,
-          problem: switch (error) {
-            TimeoutException() => ConnectivityReadProblem.timeout,
-            ClientCallFailure() => ConnectivityReadProblem.rpc,
-            ConnectivityReadProblem() => error,
-            _ => ConnectivityReadProblem.unknown,
-          },
-          rpcCode: error is ClientCallFailure ? error.transportCode : null,
-        );
-      }
-    } finally {
-      if (_currentRead(epoch, version)) _emit();
+  bool _acceptRuntime(api.RuntimeInfo runtime) {
+    if (runtime.instanceId != _instance ||
+        runtime.contractSha256 != _digest ||
+        runtime.protocol != 'endlessnet-client-ipc' ||
+        runtime.ipcVersion != 0) {
+      _clearDNS();
+      _link = ConnectivityLink.mismatch;
+      _readFailure = (
+        stage: ConnectivityReadStage.runtimeInfo,
+        problem: ConnectivityReadProblem.runtimeMismatch,
+        rpcCode: null,
+      );
+      _runtime = null;
+      _snapshot = null;
+      _fresh = false;
+      return false;
     }
+    return true;
+  }
+
+  void _acceptStatus(api.RuntimeInfo runtime, api.Status value) {
+    final revision = BigInt.parse(value.metadata.revision.toStringUnsigned());
+    final previous = _snapshot?.metadata;
+    if (!value.hasMetadata()) throw ConnectivityReadProblem.missingMetadata;
+    if (value.metadata.instanceId != _instance) {
+      throw ConnectivityReadProblem.wrongInstance;
+    }
+    if (revision == BigInt.zero) {
+      throw ConnectivityReadProblem.invalidRevision;
+    }
+    if (previous != null &&
+        revision < BigInt.parse(previous.revision.toStringUnsigned())) {
+      throw ConnectivityReadProblem.staleRevision;
+    }
+    if (value.activeProfileId != _profile!.id) {
+      throw ConnectivityReadProblem.wrongProfile;
+    }
+    final old = _snapshot;
+    if (runtime.callerAccess != api.Access.ACCESS_OWNER ||
+        old?.metadata.revision != value.metadata.revision ||
+        old?.mapRevision != value.mapRevision ||
+        old?.connectionPhase != value.connectionPhase ||
+        old?.accountId != value.accountId ||
+        old?.nodeId != value.nodeId ||
+        old?.network.id != value.network.id) {
+      _clearDNS();
+    }
+    _runtime = api.RuntimeInfo.fromBuffer(runtime.writeToBuffer());
+    _snapshot = api.Status.fromBuffer(value.writeToBuffer());
+    _hadDeviceContext = _hadDeviceContext || value.nodeId.isNotEmpty;
+    _fresh = true;
+    _link = ConnectivityLink.available;
+    _readFailure = null;
+    _uncertain = false;
+  }
+
+  void _readFailed(Object error) {
+    _fresh = false;
+    _clearDNS();
+    _link = ConnectivityLink.unavailable;
+    _readFailure = (
+      stage: ConnectivityReadStage.status,
+      problem: switch (error) {
+        TimeoutException() => ConnectivityReadProblem.timeout,
+        ClientCallFailure() => ConnectivityReadProblem.rpc,
+        ConnectivityReadProblem() => error,
+        _ => ConnectivityReadProblem.unknown,
+      },
+      rpcCode: error is ClientCallFailure ? error.transportCode : null,
+    );
+  }
+
+  void _stopWatch() {
+    ++_readVersion;
+    _timer?.cancel();
+    _timer = null;
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    _firstSnapshot?.complete();
+    _firstSnapshot = null;
+  }
+
+  Future<void> _watch(int epoch) {
+    _stopWatch();
+    final version = _readVersion;
+    final first = _firstSnapshot = Completer<void>();
+    _clearDNS();
+    var sequence = BigInt.zero;
+    void failed(Object error) {
+      if (!_currentRead(epoch, version)) return;
+      _stopWatch();
+      _readFailed(error);
+      _emit();
+    }
+
+    _timer = Timer(_timeout, () => failed(TimeoutException('WatchEvents')));
+    try {
+      _subscription = _client.watchEvents().listen(
+        (event) {
+          if (!_currentRead(epoch, version)) return;
+          try {
+            final next = BigInt.parse(event.sequence.toStringUnsigned());
+            if (next != sequence + BigInt.one ||
+                (sequence == BigInt.zero && !event.hasSnapshot()) ||
+                !event.hasMetadata() ||
+                event.metadata.instanceId != _instance) {
+              throw ClientCallFailure.protocol();
+            }
+            sequence = next;
+            if (event.hasInvalidated() || event.hasSessionChanged()) return;
+            if (!event.hasSnapshot() && !event.hasStatusChanged()) {
+              throw ClientCallFailure.protocol();
+            }
+            final runtime = event.hasSnapshot()
+                ? event.snapshot.runtime
+                : _runtime!;
+            if (!_acceptRuntime(runtime)) {
+              _stopWatch();
+              _emit();
+              return;
+            }
+            final value = event.hasSnapshot()
+                ? event.snapshot.status
+                : event.statusChanged;
+            if (event.metadata != value.metadata) {
+              throw ClientCallFailure.protocol();
+            }
+            _acceptStatus(runtime, value);
+            _timer?.cancel();
+            _firstSnapshot?.complete();
+            _firstSnapshot = null;
+            _emit();
+          } catch (error) {
+            failed(error);
+          }
+        },
+        onError: failed,
+        onDone: () => failed(ClientCallFailure.protocol()),
+      );
+    } catch (error) {
+      failed(error);
+    }
+    return first.future;
   }
 
   Future<void> connect() async => await requestConnection(true);
@@ -373,9 +423,8 @@ final class ConnectivityController extends ChangeNotifier {
     _uncertain = false;
     _emit();
     try {
-      // Join an older read before freezing a mutation; no pre-command response
-      // can overwrite the reconciliation read after an accepted command.
-      await _reading;
+      // Wait for any pending subscription handshake before capturing the CAS revision.
+      await _firstSnapshot?.future;
       if (!_current(epoch) ||
           admitted?.call() == false ||
           !(connect ? _connectAllowed : _disconnectAllowed)) {
@@ -437,7 +486,7 @@ final class ConnectivityController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ++_epoch;
-    _timer?.cancel();
+    _stopWatch();
     super.dispose(); // Closing the UI never sends Disconnect.
   }
 }

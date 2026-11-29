@@ -174,6 +174,28 @@ final class GrpcEnrollmentClient
     () => _client.listRecentLogs(request, options: _options(timeout)),
   );
 
+  @override
+  Stream<api.WatchEventsResponse> watchEvents() => Stream.multi((events) {
+    final call = _client.watchEvents(api.WatchEventsRequest());
+    final subscription = call.listen(
+      events.addSync,
+      onError: (Object error, StackTrace stack) => events.addErrorSync(
+        error is grpc.GrpcError
+            ? ClientCallFailure.fromGrpc(error, maxFailureBytes)
+            : error,
+        stack,
+      ),
+      onDone: events.closeSync,
+    );
+    events.onPause = subscription.pause;
+    events.onResume = subscription.resume;
+    events.onCancel = () async {
+      await subscription.cancel();
+      // A cancelled listener can precede gRPC receiving response headers.
+      await call.cancel();
+    };
+  });
+
   grpc.CallOptions _options(Duration timeout) {
     if (timeout <= Duration.zero || timeout > const Duration(seconds: 30)) {
       throw ArgumentError('Client RPC timeout');

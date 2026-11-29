@@ -82,6 +82,21 @@ Any packed(api.Failure value) => Any(
 );
 
 void main() {
+  test(
+    'cancelling WatchEvents before its first response releases the RPC',
+    () async {
+      final channel = MemoryChannel()..waitForDeadline = true;
+      final client = GrpcEnrollmentClient(
+        api.ClientServiceClient(channel),
+        maxFailureBytes: 4096,
+      );
+      final subscription = client.watchEvents().listen((_) {});
+      expect(channel.path, '/client.v0.ClientService/WatchEvents');
+      expect(channel.timeout, isNull);
+      await subscription.cancel();
+      expect(channel.active!.isCancelled, isTrue);
+    },
+  );
   test('session login adapter uses generated methods with exact UUID/CAS and bounded calls', () async {
     final channel = MemoryChannel()
       ..respond = (path, _) async {

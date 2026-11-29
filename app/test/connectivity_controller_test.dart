@@ -26,7 +26,31 @@ api.Status disconnected() => api.Status(
   ),
 );
 
+StreamController<api.WatchEventsResponse> snapshotStream(
+  ConnectivityClient client,
+) {
+  final controller = StreamController<api.WatchEventsResponse>();
+  controller.onListen = () async {
+    try {
+      final runtime = await client.runtimeInfo(const Duration(seconds: 1));
+      final status = await client.status(const Duration(seconds: 1));
+      controller.add(
+        api.WatchEventsResponse(
+          metadata: status.metadata,
+          snapshot: api.SnapshotEvent(runtime: runtime, status: status),
+        )..mergeFromProto3Json({'sequence': '1'}),
+      );
+    } catch (error) {
+      controller.addError(error);
+    }
+  };
+  return controller;
+}
+
 class ConnectivityFixture implements ConnectivityClient {
+  @override
+  Stream<api.WatchEventsResponse> watchEvents() => snapshotStream(this).stream;
+
   api.RuntimeInfo runtime = api.RuntimeInfo(
     instanceId: 'instance',
     contractSha256: 'a' * 64,
@@ -90,11 +114,56 @@ ConnectivityController controller(ConnectivityFixture client) =>
       expectedContractSha256: 'a' * 64,
       expectedInstanceId: 'instance',
       readTimeout: const Duration(seconds: 1),
-      pollInterval: const Duration(seconds: 1),
-      automaticPolling: false,
     );
 
+final class StreamingFixture extends ConnectivityFixture {
+  final events = StreamController<api.WatchEventsResponse>();
+  @override
+  Stream<api.WatchEventsResponse> watchEvents() => events.stream;
+}
+
 void main() {
+  test('same-revision transitions arrive in order; a sequence gap revokes freshness', () async {
+    final client = StreamingFixture();
+    final c = controller(client);
+    addTearDown(c.dispose);
+    final first = c.bind(profile());
+    final initial = disconnected();
+    client.events.add(
+      api.WatchEventsResponse(
+        metadata: initial.metadata,
+        snapshot: api.SnapshotEvent(runtime: client.runtime, status: initial),
+      )..mergeFromProto3Json({'sequence': '1'}),
+    );
+    await first;
+    final phases = <api.ConnectionPhase>[];
+    c.addListener(() {
+      if (c.fresh) phases.add(c.snapshot!.connectionPhase);
+    });
+    void send(int sequence, api.ConnectionPhase phase) {
+      final status = disconnected()..connectionPhase = phase;
+      client.events.add(
+        api.WatchEventsResponse(
+          metadata: status.metadata,
+          statusChanged: status,
+        )..mergeFromProto3Json({'sequence': sequence.toString()}),
+      );
+    }
+
+    send(2, api.ConnectionPhase.CONNECTION_PHASE_CONNECTING);
+    send(3, api.ConnectionPhase.CONNECTION_PHASE_CONNECTED);
+    await Future<void>.delayed(Duration.zero);
+    expect(phases, [
+      api.ConnectionPhase.CONNECTION_PHASE_CONNECTING,
+      api.ConnectionPhase.CONNECTION_PHASE_CONNECTED,
+    ]);
+    expect(client.reads, 0);
+    send(5, api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED);
+    await Future<void>.delayed(Duration.zero);
+    expect(c.fresh, isFalse);
+    expect(client.events.hasListener, isFalse);
+    await client.events.close();
+  });
   test(
     'a buffered pre-resume reply cannot restore fresh state after suspend',
     () async {

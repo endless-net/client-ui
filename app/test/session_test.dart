@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart';
 
+import 'connectivity_controller_test.dart' show snapshotStream;
 import 'enrollment_controller_test.dart' as fixture;
 import 'launch_config_test.dart' as config_fixture;
 import 'server_trust_controller_test.dart' as trust_fixture;
@@ -29,20 +30,21 @@ import 'session_login_test.dart' as login_fixture;
 
 final class SessionConnectivity implements ConnectivityClient {
   SessionConnectivity(this.client);
+  @override
+  Stream<api.WatchEventsResponse> watchEvents() {
+    events = snapshotStream(this);
+    return events.stream;
+  }
+
+  late StreamController<api.WatchEventsResponse> events;
   final EnrollmentClient client;
   int connects = 0, disconnects = 0;
-  bool failStatus = false;
+
   @override
   Future<api.RuntimeInfo> runtimeInfo(Duration timeout) =>
       client.runtimeInfo(timeout);
   @override
   Future<api.Status> status(Duration timeout) async {
-    if (failStatus) {
-      throw ClientCallFailure.fromGrpc(
-        const grpc.GrpcError.unavailable('raw-status-failure'),
-        4096,
-      );
-    }
     return client.status(timeout);
   }
 
@@ -419,14 +421,13 @@ void main() {
           platform.config.pipe.instanceId;
       await tester.pumpWidget(MainApp(platform: platform));
       await tester.pump();
-      platform.connectivity.failStatus = true;
-      await tester.pump(platform.config.pollInterval);
+      unawaited(platform.connectivity.events.close());
+      await tester.pump();
       expect(platform.events.where((event) => event == 'connect').length, 1);
-      platform.connectivity.failStatus = false;
       await tester.pump(const Duration(seconds: 1));
       expect(platform.events.where((event) => event == 'connect').length, 2);
-      platform.connectivity.failStatus = true;
-      await tester.pump(platform.config.pollInterval);
+      unawaited(platform.connectivity.events.close());
+      await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(minutes: 1));
       expect(platform.events.where((event) => event == 'connect').length, 2);
@@ -455,7 +456,8 @@ void main() {
       ),
       nativeLibraryPath: r'C:\bundle\endlessnet_windows_pipe.dll',
     );
-    await tester.pump(platform.config.pollInterval);
+    unawaited(platform.connectivity.events.close());
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(minutes: 1));
     expect(platform.events.where((event) => event == 'config').length, 2);

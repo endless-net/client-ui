@@ -78,7 +78,6 @@ final class UiSession {
         expectedContractSha256: config.contractSha256,
         expectedInstanceId: config.pipe.instanceId,
         readTimeout: config.rpcTimeout,
-        pollInterval: config.pollInterval,
       ),
       sessionLogin =
           _connection.client is SessionLoginClient &&
@@ -228,7 +227,9 @@ final class UiSession {
           enrollment.link == EnrollmentLinkState.available &&
           !enrollment.callRejected,
     );
-    unawaited(_syncConnectivity());
+    if (_connectAfterEnrollment && enrollment.registeredConfirmed) {
+      unawaited(_syncConnectivity());
+    }
     final node = enrollment.currentAttempt?.nodeId ?? '';
     if (node != _revocationNodeContext) {
       _revocationNodeContext = node;
