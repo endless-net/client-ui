@@ -221,7 +221,10 @@ void main() {
           matching: find.byType(Scrollable),
         ).first,
       );
-      await tester.tap(find.text('updates \u00b7 failed'));
+      final failure = find.text('updates \u00b7 failed');
+      await Scrollable.ensureVisible(tester.element(failure), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(failure);
       await tester.pumpAndSettle();
       expect(find.text('operation: lookupRelease'), findsOneWidget);
       expect(find.text('reason: httpStatus'), findsOneWidget);
