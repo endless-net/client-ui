@@ -22,18 +22,18 @@ func put(t *testing.T, path, value string) {
 	}
 }
 
-func TestWindowsVersion(t *testing.T) {
+func TestDesktopVersion(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, "pubspec.yaml"), "version: 0.6.4+1\n")
-	tag, args, err := windowsVersion(root, "refs/tags/v0.7.2")
-	if tag != "v0.7.2" || !slices.Equal(args, []string{"--build-name=0.7.2"}) || err != nil {
+	tag, args, err := desktopVersion(root, "refs/tags/v0.7.2")
+	if tag != "v0.7.2" || !slices.Equal(args, []string{"--build-name=0.7.2", "--dart-define=CLIENT_UI_VERSION=v0.7.2"}) || err != nil {
 		t.Fatalf("%s %v %v", tag, args, err)
 	}
-	tag, args, err = windowsVersion(root, "refs/heads/main")
-	if tag != "v0.6.4" || len(args) != 0 || err != nil {
+	tag, args, err = desktopVersion(root, "refs/heads/main")
+	if tag != "v0.6.4" || !slices.Equal(args, []string{"--dart-define=CLIENT_UI_VERSION=v0.6.4"}) || err != nil {
 		t.Fatalf("%s %v %v", tag, args, err)
 	}
-	if _, _, err := windowsVersion(root, "refs/tags/v0.7.2-rc.1"); err == nil {
+	if _, _, err := desktopVersion(root, "refs/tags/v0.7.2-rc.1"); err == nil {
 		t.Fatal("accepted prerelease tag")
 	}
 }

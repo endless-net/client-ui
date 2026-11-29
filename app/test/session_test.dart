@@ -272,6 +272,15 @@ void main() {
       final platform = TestPlatform()..failConfig = true;
       await tester.pumpWidget(MainApp(platform: platform));
       await tester.pump();
+      const buildLabel = String.fromEnvironment(
+        'CLIENT_UI_VERSION',
+        defaultValue: 'Локальная сборка',
+      );
+      final label = find.text(buildLabel);
+      expect(label, findsOneWidget);
+      final window = tester.getRect(find.byType(MaterialApp));
+      expect(tester.getBottomRight(label).dx, closeTo(window.right - 12, 1));
+      expect(tester.getBottomRight(label).dy, closeTo(window.bottom - 4, 1));
       expect(platform.events, ['config']);
       await tester.pump(const Duration(seconds: 1));
       expect(platform.events, ['config', 'config']);

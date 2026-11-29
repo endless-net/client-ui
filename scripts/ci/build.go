@@ -112,16 +112,12 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 		return err
 	}
 	platform := a.Target.OS
-	var env, options []string
-	installerTag := ""
-	switch platform {
-	case "windows":
-		var err error
-		installerTag, options, err = windowsVersion(app, os.Getenv("GITHUB_REF"))
-		if err != nil {
-			return err
-		}
-	case "darwin":
+	var env []string
+	buildTag, options, err := desktopVersion(app, os.Getenv("GITHUB_REF"))
+	if err != nil {
+		return err
+	}
+	if platform == "darwin" {
 		platform = "macos"
 		architecture := "arm64"
 		if a.Target.Arch == "amd64" {
@@ -158,7 +154,7 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 		return err
 	}
 	if a.Target.OS == "windows" {
-		if err := r.buildInstaller(ctx, source, out, installerTag, p.Installer); err != nil {
+		if err := r.buildInstaller(ctx, source, out, buildTag, p.Installer); err != nil {
 			return err
 		}
 	}
@@ -172,12 +168,12 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 	return r.writeIdentity(ctx, file, a.Target.key(), nil)
 }
 
-func windowsVersion(app, ref string) (string, []string, error) {
+func desktopVersion(app, ref string) (string, []string, error) {
 	if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
 		if !releaseTag.MatchString(tag) {
-			return "", nil, errors.New("the Windows version requires an ordinary v0 tag")
+			return "", nil, errors.New("the desktop version requires an ordinary v0 tag")
 		}
-		return tag, []string{"--build-name=" + tag[1:]}, nil
+		return tag, []string{"--build-name=" + tag[1:], "--dart-define=CLIENT_UI_VERSION=" + tag}, nil
 	}
 	manifest, err := textFile(filepath.Join(app, "pubspec.yaml"))
 	if err != nil {
@@ -187,7 +183,8 @@ func windowsVersion(app, ref string) (string, []string, error) {
 	if len(match) != 2 || !releaseTag.MatchString("v"+match[1]) {
 		return "", nil, errors.New("app manifest requires an ordinary v0 version")
 	}
-	return "v" + match[1], nil, nil
+	tag := "v" + match[1]
+	return tag, []string{"--dart-define=CLIENT_UI_VERSION=" + tag}, nil
 }
 
 func (r runner) verifyBinary(ctx context.Context, binary string, t target) error {

@@ -618,6 +618,27 @@ class _MainAppState extends State<MainApp> {
       debugShowCheckedModeBanner: false,
       theme: BrandTheme.light(),
       darkTheme: BrandTheme.dark(),
+      builder: (context, navigator) => Material(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: Column(
+          children: [
+            Expanded(child: navigator!),
+            Align(
+              alignment: Alignment.bottomRight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+                child: Text(
+                  const String.fromEnvironment(
+                    'CLIENT_UI_VERSION',
+                    defaultValue: 'Локальная сборка',
+                  ),
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
       home: DashboardHome(
         host: host,
         boardStore: widget.dashboardStore,
