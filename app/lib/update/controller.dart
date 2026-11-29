@@ -139,7 +139,7 @@ final class UpdateController extends ChangeNotifier {
               ? UpdateStatus.completed
               : UpdateStatus.failed,
       };
-      if (selection == _selection)
+      if (selection == _selection) {
         _show(
           result,
           result == UpdateStatus.failed
@@ -149,9 +149,11 @@ final class UpdateController extends ChangeNotifier {
                 )
               : null,
         );
+      }
     } catch (error) {
-      if (selection == _selection)
+      if (selection == _selection) {
         _show(UpdateStatus.failed, updateFailureDetails(operation, error));
+      }
     } finally {
       _busy = false;
       if (!_disposed && selection != _selection) unawaited(check());

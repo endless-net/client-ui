@@ -17,8 +17,9 @@ Future<UpdateController> openWindowsUpdates() async {
       '-Mode',
       'Info',
     ]).timeout(const Duration(seconds: 30));
-    if (info.exitCode != 0)
+    if (info.exitCode != 0) {
       throw UpdateFailure(UpdateFailureReason.processExit, info.exitCode);
+    }
     return ReleaseVersion((info.stdout as String).trim());
   }
 

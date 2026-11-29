@@ -47,8 +47,9 @@ final class ReleaseVersion implements Comparable<ReleaseVersion> {
       throw const UpdateFailure(UpdateFailureReason.invalidVersion);
     }
     parts = text.split('.').map(int.parse).toList();
-    if (parts[1] > 255 || parts[2] > 65535)
+    if (parts[1] > 255 || parts[2] > 65535) {
       throw const UpdateFailure(UpdateFailureReason.invalidVersion);
+    }
   }
   final String text;
   late final List<int> parts;
