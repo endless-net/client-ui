@@ -1,5 +1,5 @@
 // Consumer metadata pin, verified against the exact resolved producer descriptor
 // by scripts/ci. No API schema or generated model is copied into the UI.
-const clientApiRevision = '9285c347732655f97b7ffb1dbc5ee161a74cb0b0';
+const clientApiRevision = '8382345d2c8d15f048895a1df8916a5d70979943';
 const clientContractSha256 =
-    '4c92a8421d7afb25aefb5df42b6226cadc31ad450c1de92114b9a9d91edd9149';
+    '9a4a00863ff433d9b7eee9a11c86084820fc51f30229d44b8f103f987ca5a331';

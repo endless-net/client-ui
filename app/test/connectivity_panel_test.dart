@@ -402,6 +402,12 @@ void main() {
             'lastConfirmedAt': '2026-11-29T10:02:00Z',
           });
       client.value
+        ..apiLink = api.LinkObservation(
+          state: api.LinkState.LINK_STATE_CONNECTED,
+        )
+        ..relayLink = api.LinkObservation(
+          state: api.LinkState.LINK_STATE_CHECKING,
+        )
         ..endpointExchange = exchange
         ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
         ..controlState = api.ControlState.CONTROL_STATE_READY
@@ -445,6 +451,8 @@ void main() {
       expect(find.text('100.96.0.2'), findsOneWidget);
       expect(find.text('Direct'), findsOneWidget);
       expect(find.text('Relay'), findsOneWidget);
+      expect(find.text('API: подключено'), findsOneWidget);
+      expect(find.text('Relay: проверка'), findsOneWidget);
       expect(find.text('Ожидаем подтверждения'), findsOneWidget);
       expect(
         find.text(

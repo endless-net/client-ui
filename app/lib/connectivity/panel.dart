@@ -265,6 +265,35 @@ class ConnectivityPanel extends StatelessWidget {
     return '$date ${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
   }
 
+  Widget _linkStatus(
+    BuildContext context,
+    String name,
+    api.LinkObservation? link,
+    bool fresh,
+  ) {
+    final state = fresh ? link?.state : null;
+    final label = switch (state) {
+      api.LinkState.LINK_STATE_CONNECTED => 'подключено',
+      api.LinkState.LINK_STATE_CONNECTING => 'подключение',
+      api.LinkState.LINK_STATE_CHECKING => 'проверка',
+      api.LinkState.LINK_STATE_RECONNECTING => 'переподключение',
+      api.LinkState.LINK_STATE_DISCONNECTED => 'отключено',
+      _ => 'нет свежих данных',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$name: $label'),
+        if (link != null && link.hasLastConfirmedAt())
+          Text(
+            'Последний ответ $name: ${_time(context, link.lastConfirmedAt.toDateTime())}',
+          ),
+        if (fresh && link != null && link.reasonKey.isNotEmpty)
+          Text('Причина ($name): ${link.reasonKey}'),
+      ],
+    );
+  }
+
   String _serverStatus(bool fresh, api.Status? status) {
     if (!fresh || status == null) return 'Состояние связи неизвестно';
     if (status.controlState == api.ControlState.CONTROL_STATE_OFFLINE_CACHE) {
@@ -418,7 +447,11 @@ class ConnectivityPanel extends StatelessWidget {
                   ),
               if (simple) ...[
                 const Divider(),
-                _heading(context, 'Связь с сервером'),
+                _heading(context, 'Связь с сервисами'),
+                _linkStatus(context, 'API', s?.apiLink, c.fresh),
+                _linkStatus(context, 'Relay', s?.relayLink, c.fresh),
+                const Divider(),
+                _heading(context, 'Отправленные эндпоинты'),
                 Text(_serverStatus(c.fresh, s)),
                 if (c.fresh &&
                     s != null &&
@@ -426,8 +459,6 @@ class ConnectivityPanel extends StatelessWidget {
                   Text(
                     'Последнее подтверждение: ${_time(context, s.endpointExchange.lastConfirmedAt.toDateTime())}',
                   ),
-                const Divider(),
-                _heading(context, 'Отправленные эндпоинты'),
                 if (!c.fresh || s == null || !s.hasEndpointExchange())
                   const Text('Данные об отправке недоступны.')
                 else ...[
