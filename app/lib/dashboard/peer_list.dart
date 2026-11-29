@@ -29,6 +29,19 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   var _nextPage = '';
   var _loading = true;
   var _failed = false;
+  int _loadedPages = 0;
+
+  @override
+  void didUpdateWidget(NetworkPeerList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.table &&
+        !_loading &&
+        oldWidget.status.metadata.generatedAt !=
+            widget.status.metadata.generatedAt) {
+      _loading = true;
+      unawaited(_load('', pages: _loadedPages));
+    }
+  }
 
   @override
   void initState() {
@@ -36,35 +49,47 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     unawaited(_load(''));
   }
 
-  Future<void> _load(String token) async {
+  Future<void> _load(String token, {int pages = 1}) async {
     final snapshot = widget.status;
+    final replace = token.isEmpty;
+    final peers = <api.Peer>[];
+    var readPages = 0;
     try {
-      final response = await widget.client
-          .listPeers(
-            api.ListPeersRequest(
-              profile: api.ProfileRef(profileId: snapshot.activeProfileId),
-              page: api.PageRequest(pageToken: token),
-            ),
-            widget.timeout,
-          )
-          .timeout(widget.timeout);
-      if (!mounted) return;
-      if (response.snapshotState !=
-              api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT ||
-          response.mapRevision != snapshot.agent.mapRevision ||
-          response.targetMapRevision != snapshot.agent.targetMapRevision ||
-          response.page.metadata.instanceId != snapshot.metadata.instanceId ||
-          BigInt.parse(response.page.metadata.revision.toStringUnsigned())
-                  .compareTo(
-                    BigInt.parse(snapshot.metadata.revision.toStringUnsigned()),
-                  ) <
-              0 ||
-          (token.isNotEmpty && response.page.nextPageToken == token)) {
-        throw ClientCallFailure.protocol();
-      }
+      do {
+        final response = await widget.client
+            .listPeers(
+              api.ListPeersRequest(
+                profile: api.ProfileRef(profileId: snapshot.activeProfileId),
+                page: api.PageRequest(pageToken: token),
+              ),
+              widget.timeout,
+            )
+            .timeout(widget.timeout);
+        if (!mounted) return;
+        if (response.snapshotState !=
+                api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT ||
+            response.mapRevision != snapshot.agent.mapRevision ||
+            response.targetMapRevision != snapshot.agent.targetMapRevision ||
+            response.page.metadata.instanceId != snapshot.metadata.instanceId ||
+            BigInt.parse(
+                  response.page.metadata.revision.toStringUnsigned(),
+                ).compareTo(
+                  BigInt.parse(snapshot.metadata.revision.toStringUnsigned()),
+                ) <
+                0 ||
+            (token.isNotEmpty && response.page.nextPageToken == token)) {
+          throw ClientCallFailure.protocol();
+        }
+        peers.addAll(response.peers);
+        token = response.page.nextPageToken;
+        readPages++;
+      } while (token.isNotEmpty && readPages < pages);
       setState(() {
-        _peers.addAll(response.peers);
-        _nextPage = response.page.nextPageToken;
+        if (replace) _peers.clear();
+        _peers.addAll(peers);
+        _loadedPages = replace ? readPages : _loadedPages + readPages;
+        _nextPage = token;
+        _failed = false;
         _loading = false;
       });
     } catch (_) {
@@ -106,10 +131,12 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: DataTable(
+              dataRowMaxHeight: double.infinity,
               columns: const [
                 DataColumn(label: Text('Устройство')),
                 DataColumn(label: Text('Путь')),
                 DataColumn(label: Text('Адрес EndlessNet')),
+                DataColumn(label: Text('Полученные IP:порт')),
               ],
               rows: [
                 for (final peer in _peers)
@@ -132,6 +159,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                               : peer.overlayAddresses.join(', '),
                         ),
                       ),
+                      DataCell(SelectableText(_endpoints(peer))),
                     ],
                   ),
               ],
@@ -166,5 +194,15 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           ),
       ],
     );
+  }
+
+  String _endpoints(api.Peer peer) {
+    final endpoints = {
+      for (final candidate in peer.candidates)
+        if (candidate.kind == api.PathKind.PATH_KIND_DIRECT &&
+            candidate.endpoint.isNotEmpty)
+          candidate.endpoint,
+    };
+    return endpoints.isEmpty ? '—' : endpoints.join('\n');
   }
 }

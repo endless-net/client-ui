@@ -6,8 +6,52 @@ import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart';
 
 // Share only fixture definitions; the other entrypoint's main is not executed.
 import 'enrollment_controller_test.dart' as fixture;
+import 'connectivity_controller_test.dart' as connectivity;
 
 void main() {
+  testWidgets('account reports local and server connections independently', (
+    tester,
+  ) async {
+    final enrollment = fixture.controller(
+      fixture.FakeClient(),
+      fixture.MemoryCorrelation(),
+    );
+    await enrollment.bind(fixture.profile());
+    addTearDown(enrollment.dispose);
+    final client = connectivity.ConnectivityFixture();
+    final connection = connectivity.controller(client);
+    addTearDown(connection.dispose);
+    client.value.controlState = api.ControlState.CONTROL_STATE_OFFLINE_CACHE;
+    await connection.bind(connectivity.profile());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EnrollmentPanel(
+            controller: enrollment,
+            connectivity: connection,
+            simple: true,
+            now: () => fixture.now,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Локальный клиент: подключён'), findsOneWidget);
+    expect(find.text('Сервер управления: недоступен'), findsOneWidget);
+    client.value.controlState = api.ControlState.CONTROL_STATE_READY;
+    await connection.refresh();
+    await tester.pump();
+    expect(find.text('Сервер управления: подключён'), findsOneWidget);
+    client.readFailure = StateError('offline');
+    await connection.refresh();
+    await tester.pump();
+    expect(find.text('Локальный клиент: недоступен'), findsOneWidget);
+    expect(
+      find.text('Сервер управления: связь не подтверждена'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'simple installed flow uses the computer name without network or role selection',
     (tester) async {

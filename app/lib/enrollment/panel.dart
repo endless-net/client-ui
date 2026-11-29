@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/material.dart';
 
+import '../connectivity/controller.dart';
 import 'controller.dart';
 import 'server_trust_controller.dart';
 import 'server_trust_panel.dart';
@@ -17,6 +18,7 @@ class EnrollmentPanel extends StatefulWidget {
     this.openBrowser,
     this.serverTrust,
     this.reconnect,
+    this.connectivity,
     this.connectivityPanel,
     this.simple = false,
     this.hostname = "",
@@ -28,6 +30,7 @@ class EnrollmentPanel extends StatefulWidget {
   final DateTime Function() now;
   final Future<bool> Function(Uri)? openBrowser;
   final Future<void> Function()? reconnect;
+  final ConnectivityController? connectivity;
   final Widget? connectivityPanel;
   final bool simple;
   final String hostname;
@@ -211,6 +214,8 @@ class _EnrollmentPanelState extends State<EnrollmentPanel> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(_title(c), style: Theme.of(context).textTheme.headlineSmall),
+            if (widget.connectivity case final connectivity?)
+              _AccountConnectionStatus(controller: connectivity),
             if (profile != null) ...[
               if (!widget.simple)
                 Text(
@@ -400,6 +405,42 @@ class _EnrollmentPanelState extends State<EnrollmentPanel> {
               ),
           ],
         ),
+      );
+    },
+  );
+}
+
+class _AccountConnectionStatus extends StatelessWidget {
+  const _AccountConnectionStatus({required this.controller});
+
+  final ConnectivityController controller;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final local = switch (controller.link) {
+        ConnectivityLink.detached => 'нет подключения',
+        ConnectivityLink.loading => 'подключение…',
+        ConnectivityLink.available => 'подключён',
+        ConnectivityLink.unavailable => 'недоступен',
+        ConnectivityLink.mismatch => 'несовместимая версия',
+      };
+      final state = controller.fresh ? controller.snapshot?.controlState : null;
+      final server = switch (state) {
+        api.ControlState.CONTROL_STATE_READY => 'подключён',
+        api.ControlState.CONTROL_STATE_OFFLINE_CACHE => 'недоступен',
+        api.ControlState.CONTROL_STATE_DISCONNECTED => 'отключён',
+        api.ControlState.CONTROL_STATE_RECOVERING => 'восстановление связи',
+        api.ControlState.CONTROL_STATE_DEGRADED => 'связь ограничена',
+        _ => 'связь не подтверждена',
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Локальный клиент: $local'),
+          Text('Сервер управления: $server'),
+        ],
       );
     },
   );

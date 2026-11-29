@@ -285,6 +285,16 @@ class ConnectivityPanel extends StatelessWidget {
     return 'Онлайн';
   }
 
+  String _endpointLabel(api.EndpointExchange exchange, String endpoint) {
+    final roles = [
+      if (endpoint == exchange.endpoints.first) 'основной адрес объявления',
+      if (exchange.interfaceEndpoints.contains(endpoint)) 'локальный интерфейс',
+      if (exchange.stunMappedEndpoints.contains(endpoint))
+        'адрес по данным STUN (для обхода NAT)',
+    ];
+    return roles.isEmpty ? 'источник не указан' : roles.join(' · ');
+  }
+
   Widget _transport(api.PeerTransportStatus peer, bool fresh) {
     // Render only the producer's public projection. Never echo raw diagnostics.
     final path = switch (peer.selectedPath) {
@@ -429,7 +439,9 @@ class ConnectivityPanel extends StatelessWidget {
                     const Text('Нет данных об отправленных адресах.')
                   else
                     for (final endpoint in s.endpointExchange.endpoints)
-                      SelectableText(endpoint),
+                      SelectableText(
+                        '$endpoint — ${_endpointLabel(s.endpointExchange, endpoint)}',
+                      ),
                 ],
                 const Divider(),
                 _heading(context, 'Устройства сети'),

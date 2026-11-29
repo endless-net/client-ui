@@ -384,7 +384,9 @@ void main() {
       final client = TunnelPeers();
       final exchange =
           api.EndpointExchange(
-            endpoints: ['192.0.2.1:51820'],
+            endpoints: ['192.0.2.1:51820', '198.51.100.2:49152'],
+            interfaceEndpoints: ['192.0.2.1:51820'],
+            stunMappedEndpoints: ['198.51.100.2:49152'],
             announcedOnline: true,
           )..mergeFromProto3Json({
             'dispatchedAt': '2026-11-29T10:03:00Z',
@@ -435,7 +437,16 @@ void main() {
       expect(find.text('Direct'), findsOneWidget);
       expect(find.text('Relay'), findsOneWidget);
       expect(find.text('Ожидаем подтверждения'), findsOneWidget);
-      expect(find.text('192.0.2.1:51820'), findsOneWidget);
+      expect(
+        find.text(
+          '192.0.2.1:51820 — основной адрес объявления · локальный интерфейс',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('198.51.100.2:49152 — адрес по данным STUN (для обхода NAT)'),
+        findsOneWidget,
+      );
       expect(find.textContaining('Последнее подтверждение:'), findsOneWidget);
       exchange
         ..acknowledged = true

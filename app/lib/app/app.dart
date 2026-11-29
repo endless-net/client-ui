@@ -549,6 +549,7 @@ class _MainAppState extends State<MainApp> {
     if (session == null) return _startupProblem();
     return EnrollmentPanel(
       controller: session.enrollment,
+      connectivity: session.connectivity,
       simple: true,
       hostname: host,
       onStart: session.startEnrollment,

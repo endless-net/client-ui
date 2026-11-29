@@ -145,6 +145,16 @@ class _NetworkPeers implements PeerClient {
             hostname: 'Ноутбук',
             selectedPath: api.PathKind.PATH_KIND_DIRECT,
             overlayAddresses: ['100.64.0.8'],
+            candidates: [
+              api.PathCandidate(
+                kind: api.PathKind.PATH_KIND_DIRECT,
+                endpoint: '192.0.2.21:62720',
+              ),
+              api.PathCandidate(
+                kind: api.PathKind.PATH_KIND_DIRECT,
+                endpoint: '198.51.100.21:1536',
+              ),
+            ],
           )
         else
           api.Peer(id: 'two', hostname: 'Станция'),
@@ -185,6 +195,10 @@ void main() {
       expect(find.text('Ноутбук'), findsOneWidget);
       expect(find.text('100.64.0.8'), findsOneWidget);
       expect(find.text('Direct'), table ? findsOneWidget : findsNothing);
+      expect(
+        find.text('192.0.2.21:62720\n198.51.100.21:1536'),
+        table ? findsOneWidget : findsNothing,
+      );
       expect(find.text('Станция'), findsNothing);
       await tester.tap(find.text('Показать ещё'));
       await tester.pumpAndSettle();
