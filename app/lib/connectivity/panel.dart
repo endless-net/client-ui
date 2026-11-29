@@ -2,6 +2,8 @@ import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/material.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
 
+import '../client/connectivity_client.dart';
+import '../dashboard/peer_list.dart';
 import 'controller.dart';
 
 class ConnectivityPanel extends StatelessWidget {
@@ -10,10 +12,14 @@ class ConnectivityPanel extends StatelessWidget {
     required this.controller,
     this.reconnect,
     this.simple = false,
+    this.peers,
+    this.peerTimeout,
   });
   final ConnectivityController controller;
   final Future<void> Function()? reconnect;
   final bool simple;
+  final PeerClient? peers;
+  final Duration? peerTimeout;
 
   static String statusLabel(ConnectivityController c, api.Status? s) {
     if (c.link == ConnectivityLink.mismatch) {
@@ -249,6 +255,36 @@ class ConnectivityPanel extends StatelessWidget {
     _ => 'Следующий шаг: проверьте состояние перед повторной командой.',
   };
 
+  Widget _heading(BuildContext context, String title) =>
+      Text(title, style: Theme.of(context).textTheme.titleMedium);
+
+  String _time(BuildContext context, DateTime value) {
+    final local = value.toLocal();
+    final date = MaterialLocalizations.of(context).formatShortDate(local);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '$date ${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
+  }
+
+  String _serverStatus(bool fresh, api.Status? status) {
+    if (!fresh || status == null) return 'Состояние связи неизвестно';
+    if (status.controlState == api.ControlState.CONTROL_STATE_OFFLINE_CACHE) {
+      return 'Сервер управления недоступен';
+    }
+    final exchange = status.endpointExchange;
+    if (!status.hasEndpointExchange()) return 'Нет данных о подтверждении';
+    if (!exchange.acknowledged) {
+      return exchange.hasDispatchedAt()
+          ? 'Ожидаем подтверждения'
+          : 'Подготовка отправки';
+    }
+    if (!exchange.announcedOnline) return 'Сервер подтвердил отключение';
+    if (!exchange.hasExpiresAt() ||
+        !exchange.expiresAt.toDateTime().isAfter(DateTime.now())) {
+      return 'Срок подтверждения истёк';
+    }
+    return 'Онлайн';
+  }
+
   Widget _transport(api.PeerTransportStatus peer, bool fresh) {
     // Render only the producer's public projection. Never echo raw diagnostics.
     final path = switch (peer.selectedPath) {
@@ -359,12 +395,68 @@ class ConnectivityPanel extends StatelessWidget {
                 Text(
                   'Локальное применение: ${disconnected ? 'отключено' : 'неизвестно'}',
                 ),
-              for (final peer
-                  in s?.peerTransports ?? <api.PeerTransportStatus>[])
-                _transport(peer, c.fresh),
+              if (!simple)
+                for (final peer
+                    in s?.peerTransports ?? <api.PeerTransportStatus>[])
+                  _transport(peer, c.fresh),
               if (c.fresh && applied)
                 for (final address in s.overlayAddresses)
-                  SelectableText('Адрес EndlessNet: $address'),
+                  SelectableText(
+                    simple
+                        ? 'Мой адрес EndlessNet: $address'
+                        : 'Адрес EndlessNet: $address',
+                  ),
+              if (simple) ...[
+                const Divider(),
+                _heading(context, 'Связь с сервером'),
+                Text(_serverStatus(c.fresh, s)),
+                if (c.fresh &&
+                    s != null &&
+                    s.endpointExchange.hasLastConfirmedAt())
+                  Text(
+                    'Последнее подтверждение: ${_time(context, s.endpointExchange.lastConfirmedAt.toDateTime())}',
+                  ),
+                const Divider(),
+                _heading(context, 'Отправленные эндпоинты'),
+                if (!c.fresh || s == null || !s.hasEndpointExchange())
+                  const Text('Данные об отправке недоступны.')
+                else ...[
+                  if (s.endpointExchange.hasDispatchedAt())
+                    Text(
+                      'Отправка: ${_time(context, s.endpointExchange.dispatchedAt.toDateTime())}',
+                    ),
+                  if (s.endpointExchange.endpoints.isEmpty)
+                    const Text('Нет данных об отправленных адресах.')
+                  else
+                    for (final endpoint in s.endpointExchange.endpoints)
+                      SelectableText(endpoint),
+                ],
+                const Divider(),
+                _heading(context, 'Устройства сети'),
+                if (peers != null &&
+                    peerTimeout != null &&
+                    applied &&
+                    !disconnected)
+                  NetworkPeerList(
+                    key: ValueKey((
+                      peers,
+                      s.metadata.instanceId,
+                      s.activeProfileId,
+                      s.accountId,
+                      s.network.id,
+                      s.nodeId,
+                      s.agent.mapRevision,
+                      s.agent.generatedAt.seconds,
+                      s.agent.generatedAt.nanos,
+                    )),
+                    client: peers!,
+                    timeout: peerTimeout!,
+                    status: s,
+                    table: true,
+                  )
+                else
+                  const Text('Актуальный список устройств недоступен.'),
+              ],
               if (c.fresh &&
                   s?.controlState ==
                       api.ControlState.CONTROL_STATE_OFFLINE_CACHE)

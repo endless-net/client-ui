@@ -143,6 +143,7 @@ class _NetworkPeers implements PeerClient {
           api.Peer(
             id: 'one',
             hostname: 'Ноутбук',
+            selectedPath: api.PathKind.PATH_KIND_DIRECT,
             overlayAddresses: ['100.64.0.8'],
           )
         else
@@ -157,35 +158,45 @@ class _NetworkPeers implements PeerClient {
 }
 
 void main() {
-  testWidgets('devices load peer names, addresses and subsequent pages', (
-    tester,
-  ) async {
-    final client = _NetworkPeers();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: NetworkPeerList(
-            client: client,
-            timeout: const Duration(seconds: 1),
-            status: api.Status(
-              metadata: client.metadata,
-              activeProfileId: 'active-profile',
-              agent: api.AgentStatus(mapRevision: api.Status().mapRevision + 8),
+  for (final table in [false, true]) {
+    testWidgets('devices load names, addresses and pages (table=$table)', (
+      tester,
+    ) async {
+      final client = _NetworkPeers();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              table: table,
+              client: client,
+              timeout: const Duration(seconds: 1),
+              status: api.Status(
+                metadata: client.metadata,
+                activeProfileId: 'active-profile',
+                agent: api.AgentStatus(
+                  mapRevision: api.Status().mapRevision + 8,
+                ),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Ноутбук'), findsOneWidget);
-    expect(find.text('100.64.0.8'), findsOneWidget);
-    expect(find.text('Станция'), findsNothing);
-    await tester.tap(find.text('Показать ещё'));
-    await tester.pumpAndSettle();
-    expect(find.text('Ноутбук'), findsOneWidget);
-    expect(find.text('Станция'), findsOneWidget);
-    expect(client.calls, ['', 'second-page']);
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ноутбук'), findsOneWidget);
+      expect(find.text('100.64.0.8'), findsOneWidget);
+      expect(find.text('Direct'), table ? findsOneWidget : findsNothing);
+      expect(find.text('Станция'), findsNothing);
+      await tester.tap(find.text('Показать ещё'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ноутбук'), findsOneWidget);
+      expect(find.text('Станция'), findsOneWidget);
+      expect(
+        find.text('Не подтверждён'),
+        table ? findsOneWidget : findsNothing,
+      );
+      expect(client.calls, ['', 'second-page']);
+    });
+  }
 
   test(
     'shared board re-reads on a conflict and ignores an older space reply',

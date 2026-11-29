@@ -22,7 +22,7 @@ dependencies:
   endlessnet_client_api:
     git:
       url: https://github.com/endless-net/client.git
-      ref: 4322e1e2b4db3b9b2b02fb4d48ed77ba75b0ce61 # api/v0.11.0
+      ref: f1342d2b2a8ea5a792ced4307ad9fa4236d765c4 # api/v0.12.0
       path: api/dart
 
 dev_dependencies:

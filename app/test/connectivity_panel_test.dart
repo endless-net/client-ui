@@ -38,6 +38,30 @@ final class DnsFixture extends fixture.ConnectivityFixture
   }
 }
 
+final class TunnelPeers extends fixture.ConnectivityFixture
+    implements PeerClient {
+  @override
+  Future<api.ListPeersResponse> listPeers(
+    api.ListPeersRequest request,
+    Duration timeout,
+  ) async {
+    return api.ListPeersResponse(
+      page: api.PageResponse(metadata: value.metadata),
+      snapshotState: value.agent.snapshotState,
+      mapRevision: value.agent.mapRevision,
+      targetMapRevision: value.agent.targetMapRevision,
+      peers: [
+        api.Peer(
+          id: 'phone',
+          hostname: 'Телефон',
+          overlayAddresses: ['100.96.0.2'],
+        ),
+        api.Peer(id: 'server', overlayAddresses: ['100.96.0.3']),
+      ],
+    );
+  }
+}
+
 void main() {
   testWidgets('device panel distinguishes target and locally applied map', (
     tester,
@@ -102,7 +126,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Адрес EndlessNet: 100.64.0.7'), findsNothing);
+    expect(find.text('Мой адрес EndlessNet: 100.64.0.7'), findsNothing);
     agent.mapRevision = agent.targetMapRevision;
     await c.refresh();
     await tester.pump();
@@ -118,7 +142,7 @@ void main() {
       find.text('На этом устройстве применена карта ревизии 9007199254740993.'),
       findsOneWidget,
     );
-    expect(find.text('Адрес EndlessNet: 100.64.0.7'), findsOneWidget);
+    expect(find.text('Мой адрес EndlessNet: 100.64.0.7'), findsOneWidget);
     agent.nodeId = 'another';
     await c.refresh();
     await tester.pump();
@@ -354,55 +378,82 @@ void main() {
     expect(client.connects, 0);
   });
 
-  testWidgets('main panel keeps ready status with peers on different paths', (
-    tester,
-  ) async {
-    final client = fixture.ConnectivityFixture();
-    client.value
-      ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
-      ..controlState = api.ControlState.CONTROL_STATE_READY
-      ..connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_CONNECTED
-      ..peerCount = 3;
-    client.value.peerTransports.addAll([
-      api.PeerTransportStatus(peerId: 'phone'),
-      api.PeerTransportStatus(peerId: 'server'),
-      api.PeerTransportStatus(peerId: 'laptop'),
-    ]);
-    final c = fixture.controller(client);
-    addTearDown(c.dispose);
-    await c.bind(fixture.profile());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: BrandTheme.dark(),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: ConnectivityPanel(controller: c, simple: true),
+  testWidgets(
+    'endpoint acknowledgement and expiry are independent of tunnel readiness',
+    (tester) async {
+      final client = TunnelPeers();
+      final exchange =
+          api.EndpointExchange(
+            endpoints: ['192.0.2.1:51820'],
+            announcedOnline: true,
+          )..mergeFromProto3Json({
+            'dispatchedAt': '2026-11-29T10:03:00Z',
+            'lastConfirmedAt': '2026-11-29T10:02:00Z',
+          });
+      client.value
+        ..endpointExchange = exchange
+        ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
+        ..controlState = api.ControlState.CONTROL_STATE_READY
+        ..connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_CONNECTED;
+      client.value.agent = api.AgentStatus(
+        nodeId: 'node',
+        networkId: 'network',
+        snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
+      )..mergeFromProto3Json({'mapRevision': '8', 'targetMapRevision': '8'});
+      client.value.peerTransports.addAll([
+        api.PeerTransportStatus(
+          peerId: 'phone',
+          selectedPath: api.PathKind.PATH_KIND_DIRECT,
+        ),
+        api.PeerTransportStatus(
+          peerId: 'server',
+          selectedPath: api.PathKind.PATH_KIND_RELAY,
+        ),
+      ]);
+      final c = fixture.controller(client);
+      addTearDown(c.dispose);
+      await c.bind(fixture.profile());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BrandTheme.dark(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ConnectivityPanel(
+                controller: c,
+                simple: true,
+                peers: client,
+                peerTimeout: const Duration(seconds: 1),
+              ),
+            ),
           ),
         ),
-      ),
-    );
-    expect(find.text('Туннель готов'), findsOneWidget);
-    expect(find.text('Нет подтверждённого пути'), findsNWidgets(3));
-
-    client.value.peerTransports[0].selectedPath = api.PathKind.PATH_KIND_DIRECT;
-    client.value.peerTransports[1].selectedPath = api.PathKind.PATH_KIND_RELAY;
-    await c.refresh();
-    await tester.pumpAndSettle();
-    expect(find.text('Туннель готов'), findsOneWidget);
-    expect(find.text('Устройство: phone'), findsOneWidget);
-    expect(find.text('Устройство: server'), findsOneWidget);
-    expect(find.text('Устройство: laptop'), findsOneWidget);
-    expect(find.text('Путь: Direct'), findsOneWidget);
-    expect(find.text('Путь: Relay'), findsOneWidget);
-    expect(find.text('Нет подтверждённого пути'), findsOneWidget);
-
-    client.value.peerTransports[0].clearSelectedPath();
-    client.value.peerTransports[1].clearSelectedPath();
-    await c.refresh();
-    await tester.pumpAndSettle();
-    expect(find.text('Туннель готов'), findsOneWidget);
-    expect(find.text('Нет подтверждённого пути'), findsNWidgets(3));
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Туннель готов'), findsOneWidget);
+      expect(find.text('Телефон'), findsOneWidget);
+      expect(find.text('100.96.0.2'), findsOneWidget);
+      expect(find.text('Direct'), findsOneWidget);
+      expect(find.text('Relay'), findsOneWidget);
+      expect(find.text('Ожидаем подтверждения'), findsOneWidget);
+      expect(find.text('192.0.2.1:51820'), findsOneWidget);
+      expect(find.textContaining('Последнее подтверждение:'), findsOneWidget);
+      exchange
+        ..acknowledged = true
+        ..mergeFromProto3Json({
+          'expiresAt': DateTime.now()
+              .toUtc()
+              .add(const Duration(minutes: 5))
+              .toIso8601String(),
+        });
+      await c.refresh();
+      await tester.pump();
+      expect(find.text('Онлайн'), findsOneWidget);
+      exchange.mergeFromProto3Json({'expiresAt': '2020-01-01T00:00:00Z'});
+      await c.refresh();
+      await tester.pump();
+      expect(find.text('Срок подтверждения истёк'), findsOneWidget);
+    },
+  );
 
   for (final entry in {
     'client.connection.map_revision_rollback':

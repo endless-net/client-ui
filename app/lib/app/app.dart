@@ -634,6 +634,8 @@ class _MainAppState extends State<MainApp> {
                         controller: session.connectivity,
                         reconnect: _reconnect,
                         simple: true,
+                        peers: session.peers,
+                        peerTimeout: session.config.rpcTimeout,
                       )
                     else
                       const Text(
