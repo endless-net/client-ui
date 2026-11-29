@@ -72,8 +72,9 @@ final class UpdateController extends ChangeNotifier {
     _show(UpdateStatus.checking);
     try {
       final target = _targetTag.isEmpty ? null : ReleaseVersion(_targetTag);
-      if (target != null && _targetTag != 'v${target.text}')
+      if (target != null && _targetTag != 'v${target.text}') {
         throw const UpdateFailure();
+      }
       final latest = await source.lookup(target: target);
       if (_disposed || selection != _selection) return;
       if (latest.version.compareTo(current) > 0 &&
