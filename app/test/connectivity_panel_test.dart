@@ -407,6 +407,7 @@ void main() {
         )
         ..relayLink = api.LinkObservation(
           state: api.LinkState.LINK_STATE_CHECKING,
+          reasonKey: 'client.relay.awaiting_heartbeat',
         )
         ..endpointExchange = exchange
         ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
@@ -453,6 +454,7 @@ void main() {
       expect(find.text('Relay'), findsOneWidget);
       expect(find.text('API: подключено'), findsOneWidget);
       expect(find.text('Relay: проверка'), findsOneWidget);
+      expect(find.text('Ожидается ответ Relay.'), findsOneWidget);
       expect(find.text('Ожидаем подтверждения'), findsOneWidget);
       expect(
         find.text(

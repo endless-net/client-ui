@@ -280,6 +280,14 @@ class ConnectivityPanel extends StatelessWidget {
       api.LinkState.LINK_STATE_DISCONNECTED => 'отключено',
       _ => 'нет свежих данных',
     };
+    final reason = switch (link?.reasonKey) {
+      'client.api.awaiting_heartbeat' => 'Ожидается ответ API.',
+      'client.relay.awaiting_heartbeat' => 'Ожидается ответ Relay.',
+      'client.relay.disconnected' => 'Соединение с Relay закрыто.',
+      'client.connection.control_unavailable' =>
+        'Связь с сервером управления прервана.',
+      _ => null,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -288,8 +296,7 @@ class ConnectivityPanel extends StatelessWidget {
           Text(
             'Последний ответ $name: ${_time(context, link.lastConfirmedAt.toDateTime())}',
           ),
-        if (fresh && link != null && link.reasonKey.isNotEmpty)
-          Text('Причина ($name): ${link.reasonKey}'),
+        if (fresh && reason != null) Text(reason),
       ],
     );
   }
