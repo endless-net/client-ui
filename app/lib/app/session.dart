@@ -25,9 +25,11 @@ final class UiClientConnection {
   UiClientConnection(
     this.client,
     this.close, {
+    required this.profile,
     required this.connectivity,
     this.pipeProblem,
   });
+  final api.Profile profile;
   final EnrollmentClient client;
   final ConnectivityClient connectivity;
   final Future<void> Function() close;
@@ -90,13 +92,6 @@ final class UiSession {
               now: DateTime.now,
             )
           : null,
-      dashboard = _connection.client is DashboardClient
-          ? ServerBoardController(
-              _connection.client as DashboardClient,
-              api.ProfileRef(profileId: config.profile.id),
-              config.rpcTimeout,
-            )
-          : null,
       revocation =
           _connection.client is RevocationClient &&
               _storage.store is RevocationCorrelationStore
@@ -108,6 +103,7 @@ final class UiSession {
               timeout: config.rpcTimeout,
             )
           : null {
+    _bindBoard(_connection.profile);
     enrollment.addListener(_observeEnrollment);
     connectivity.addListener(_observeConnectivity);
     sessionLogin?.addListener(_observeSession);
@@ -122,7 +118,19 @@ final class UiSession {
   final ConnectivityController connectivity;
   final RevocationController? revocation;
   final SessionLoginController? sessionLogin;
-  final ServerBoardController? dashboard;
+  ServerBoardController? dashboard;
+  void _bindBoard(api.Profile profile) {
+    dashboard?.dispose();
+    final client = _connection.client;
+    dashboard = client is DashboardClient && profile.id.isNotEmpty
+        ? ServerBoardController(
+            client as DashboardClient,
+            api.ProfileRef(profileId: profile.id),
+            config.rpcTimeout,
+          )
+        : null;
+  }
+
   PeerClient? get peers {
     final client = _connection.connectivity;
     return client is PeerClient ? client as PeerClient : null;
@@ -192,7 +200,14 @@ final class UiSession {
   Future<void> startEnrollment(String hostname, api.EnrollmentMode mode) async {
     if (closed || !enrollment.canEnroll) return;
     _connectAfterEnrollment = true;
-    await enrollment.start(hostname, mode);
+    await enrollment.start(
+      hostname,
+      mode,
+      onProfileCreated: (profile) async {
+        _bindBoard(profile);
+        await _bindControllers(profile);
+      },
+    );
   }
 
   Future<void> _syncConnectivity() async {
@@ -265,12 +280,17 @@ final class UiSession {
   Future<void> initialize() {
     if (closed) return Future.value();
     return _initialization ??= () async {
-      await enrollment.bind(config.profile);
-      if (!closed) await connectivity.bind(config.profile);
-      if (!closed) await revocation?.bind(config.profile);
-      if (!closed) await sessionLogin?.bind(config.profile);
+      await enrollment.bind(_connection.profile);
+      if (!closed) await _bindControllers(_connection.profile);
       if (!closed && !_dashboardLoggedIn) await dashboard?.load();
     }();
+  }
+
+  Future<void> _bindControllers(api.Profile profile) async {
+    await connectivity.bind(profile);
+    if (profile.id.isEmpty) return;
+    if (!closed) await revocation?.bind(profile);
+    if (!closed) await sessionLogin?.bind(profile);
   }
 
   Future<api.ListRecentLogsResponse?> recentClientLogs({
@@ -278,10 +298,16 @@ final class UiSession {
     required int limit,
   }) async {
     final client = _connection.client;
-    if (closed || client is! RecentLogsClient) return null;
+    final profile = enrollment.profile;
+    if (closed ||
+        profile == null ||
+        profile.id.isEmpty ||
+        client is! RecentLogsClient) {
+      return null;
+    }
     return (client as RecentLogsClient).recentLogs(
       api.ListRecentLogsRequest(
-        profile: api.ProfileRef(profileId: config.profile.id),
+        profile: api.ProfileRef(profileId: profile.id),
         page: api.PageRequest(pageSize: limit, pageToken: pageToken),
       ),
       config.rpcTimeout,

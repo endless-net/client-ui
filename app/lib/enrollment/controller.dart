@@ -207,8 +207,7 @@ final class EnrollmentController extends ChangeNotifier {
     _emit();
     try {
       final origin = Uri.tryParse(bound.controlOrigin);
-      if (bound.id.isEmpty ||
-          origin == null ||
+      if (origin == null ||
           origin.scheme != 'https' ||
           origin.userInfo.isNotEmpty ||
           origin.hasQuery ||
@@ -240,6 +239,17 @@ final class EnrollmentController extends ChangeNotifier {
       _metadata = api.SnapshotMetadata.fromBuffer(
         status.metadata.writeToBuffer(),
       );
+      if (bound.id.isEmpty) {
+        if (status.activeProfileId.isNotEmpty) {
+          throw StateError('profile changed');
+        }
+        _link = EnrollmentLinkState.available;
+        return;
+      }
+      if (status.activeProfileId.isNotEmpty &&
+          status.activeProfileId != bound.id) {
+        throw StateError('profile changed');
+      }
       final stored = await _store.read(bound.id, bound.controlOrigin);
       if (!_current(epoch)) return;
       if (stored != null &&
@@ -324,7 +334,11 @@ final class EnrollmentController extends ChangeNotifier {
     }
   }
 
-  Future<void> start(String hostname, api.EnrollmentMode mode) async {
+  Future<void> start(
+    String hostname,
+    api.EnrollmentMode mode, {
+    Future<void> Function(api.Profile)? onProfileCreated,
+  }) async {
     if (!canEnroll ||
         hostname.trim().isEmpty ||
         mode == api.EnrollmentMode.ENROLLMENT_MODE_UNSPECIFIED) {
@@ -337,6 +351,36 @@ final class EnrollmentController extends ChangeNotifier {
     _emit();
     bool saved = false;
     try {
+      if (_profile!.id.isEmpty) {
+        final before = _metadata!;
+        final id = await _call(
+          _client.createProfile(
+            api.CreateProfileRequest(
+              mutation: api.MutationContext(
+                expectedInstanceId: before.instanceId,
+                expectedRevision: before.revision,
+              ),
+              controlOrigin: _profile!.controlOrigin,
+              displayName: Uri.parse(_profile!.controlOrigin).host,
+            ),
+            _timeout,
+          ),
+        );
+        if (!_current(epoch)) return;
+        final status = await _call(_client.status(_timeout));
+        if (!_current(epoch)) return;
+        if (id.isEmpty ||
+            status.activeProfileId != id ||
+            status.metadata.instanceId != before.instanceId ||
+            !_revisionAtLeast(status.metadata, before)) {
+          throw ClientCallFailure.protocol();
+        }
+        _profile = api.Profile(id: id, controlOrigin: _profile!.controlOrigin);
+        _status = status;
+        _metadata = status.metadata;
+        await onProfileCreated?.call(_profile!);
+        if (!_current(epoch)) return;
+      }
       final record = EnrollmentCorrelation(
         profileId: _profile!.id,
         controlOrigin: _profile!.controlOrigin,
@@ -375,7 +419,8 @@ final class EnrollmentController extends ChangeNotifier {
     } on ClientCallFailure catch (error) {
       if (_current(epoch)) {
         if (!saved) {
-          _reason = 'ui.correlation_save_failed';
+          _link = EnrollmentLinkState.unavailable;
+          _reason = error.reasonKey;
         } else if (error.definiteRejection) {
           _reject(error);
         } else {

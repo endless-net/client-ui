@@ -173,7 +173,7 @@ acceptance требуют полной установки.
 ## UI launch config boundary
 
 lib/app/launch_config.dart определяет собственный UI launch config: schema1,
-instance_id/server_sid/profile_id/control_origin и explicit connect/write/RPC
+instance_id/server_sid/control_origin и explicit connect/write/RPC
 timeouts, poll interval, journal/pending-write/Failure budgets. Все поля обязательны,
 no defaults; nested/unknown/secret keys, duplicate decoded keys и malformed input
 отвергаются. Это UI input contract, не Client discovery file или deployment example.
@@ -293,11 +293,11 @@ Client bundle содержит `client.exe`, `wintun.dll`, `WINTUN-LICENSE.txt` 
 Builder автоматически формирует и проверяет настройки настоящими Client/UI
 валидаторами. GitHub workflow делает это при сборке Windows, используя exact
 Client release/commit из `.ci/profile.json`; publisher проверяет MSI вместе
-с четырьмя runtime archives. Installation ID, default profile, OS owner, SCM settings и state сохраняются при upgrade.
+с четырьмя runtime archives. UI получает активный профиль через локальный Client API. Installation ID, OS owner, SCM settings и state сохраняются при upgrade.
 Build и publisher отклоняют pin, не совпадающий с latest stable Client release;
 при новом producer release требуется явно обновить pin и пересобрать MSI.
 `source.json` и release notes указывают bundled Client tag/commit.
-UI policy формируется из фактически сохранённого service profile, включая существующий UUID.
+Установщик записывает в политику UI адрес сервера из настроек службы. UUID активного профиля возвращает сама служба.
 
 Публикатор GitHub Release требует отделённую подпись CMS
 `windows-update.p7s` для `windows-update.json`. Описание связывает версию,

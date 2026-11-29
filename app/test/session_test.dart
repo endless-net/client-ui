@@ -88,6 +88,40 @@ class InstalledClient extends fixture.FakeClient {
   }
 }
 
+final class ProfileClient extends InstalledClient {
+  ProfileClient(super.instance);
+  api.Profile active = fixture.profile('ac87bff3-60e3-42ac-84d1-5963dfc89198')
+    ..active = true;
+  int creates = 0, profileReads = 0;
+  @override
+  Future<api.ListProfilesResponse> profiles(
+    api.ListProfilesRequest request,
+    Duration timeout,
+  ) async {
+    profileReads++;
+    return api.ListProfilesResponse(
+      activeProfileId: active.id,
+      profiles: [active],
+      page: api.PageResponse(metadata: snapshot.metadata),
+    );
+  }
+
+  @override
+  Future<String> createProfile(
+    api.CreateProfileRequest request,
+    Duration timeout,
+  ) async {
+    creates++;
+    expect(request.mutation.expectedRevision, snapshot.metadata.revision);
+    expect(snapshot.activeProfileId, isEmpty);
+    snapshot.activeProfileId = active.id;
+    snapshot.metadata.revision += 1;
+    value = fixture.makeAttempt(profileId: active.id)
+      ..metadata = snapshot.metadata;
+    return active.id;
+  }
+}
+
 final class InstalledLogsClient extends InstalledClient
     implements RecentLogsClient {
   InstalledLogsClient(super.instance);
@@ -194,7 +228,9 @@ final class TestPlatform implements UiRuntimePlatform {
     : client = client ?? fixture.FakeClient(),
       store = store ?? fixture.MemoryCorrelation() {
     this.client.digest = clientContractSha256;
+    this.client.snapshot.activeProfileId = profile.id;
   }
+  final profile = fixture.profile('0b6e11e3-3daa-4846-92ed-e07b6d8ce566');
   var config = UiLaunchConfig.decode(
     Uint8List.fromList(utf8.encode(jsonEncode(config_fixture.launchValues()))),
     nativeLibraryPath: r'C:\bundle\endlessnet_windows_pipe.dll',
@@ -221,10 +257,15 @@ final class TestPlatform implements UiRuntimePlatform {
   Future<UiClientConnection> connect(UiLaunchConfig config) async {
     events.add('connect');
     await connectWait?.future;
-    return UiClientConnection(client, () async {
-      events.add('connection.close');
-      if (failConnectionClose) throw StateError('raw-close-diagnostic');
-    }, connectivity: connectivity);
+    return UiClientConnection(
+      client,
+      () async {
+        events.add('connection.close');
+        if (failConnectionClose) throw StateError('raw-close-diagnostic');
+      },
+      connectivity: connectivity,
+      profile: profile,
+    );
   }
 
   @override
@@ -245,15 +286,15 @@ final class TestPlatform implements UiRuntimePlatform {
   }
 
   void originalAttempt() {
-    store.records[config.profile.id] = EnrollmentCorrelation(
-      profileId: config.profile.id,
-      controlOrigin: config.profile.controlOrigin,
+    store.records[profile.id] = EnrollmentCorrelation(
+      profileId: profile.id,
+      controlOrigin: profile.controlOrigin,
       requestId: fixture.requestId,
       hostname: 'original-host',
       mode: api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION,
     );
     client.value = fixture.makeAttempt(
-      profileId: config.profile.id,
+      profileId: profile.id,
       phase: api.EnrollmentPhase.ENROLLMENT_PHASE_DENIED,
     );
   }
@@ -266,6 +307,47 @@ Future<void> turns() async {
 }
 
 void main() {
+  test(
+    'discovery uses the authenticated service profile and verifies its origin',
+    () async {
+      final c = ProfileClient(
+        config_fixture.launchValues()['instance_id'] as String,
+      );
+      final p = TestPlatform(client: c);
+      c.snapshot.metadata.instanceId = c.instance;
+      c.snapshot.clearActiveProfileId();
+      expect((await readActiveProfile(c, p.config)).id, isEmpty);
+      expect(c.profileReads, 0);
+      c.snapshot.activeProfileId = c.active.id;
+      expect((await readActiveProfile(c, p.config)).id, c.active.id);
+      c.active.controlOrigin = 'https://other.example';
+      await expectLater(
+        readActiveProfile(c, p.config),
+        throwsA(isA<ClientCallFailure>()),
+      );
+      expect(c.creates, 0);
+    },
+  );
+  test('first explicit registration journals and enrolls the profile created by the service', () async {
+    final c = ProfileClient(
+      config_fixture.launchValues()['instance_id'] as String,
+    );
+    final p = TestPlatform(client: c);
+    p.profile.clearId();
+    c.snapshot.clearActiveProfileId();
+    c.snapshot.metadata.instanceId = c.instance;
+    final s = await UiSession.open(p, cancelled: () => false);
+    addTearDown(s.close);
+    await s.initialize();
+    expect(c.creates, 0);
+    await s.startEnrollment(
+      'host',
+      api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION,
+    );
+    expect(c.creates, 1);
+    expect(c.sent!.profile.profileId, c.active.id);
+    expect(p.store.records[c.active.id]!.requestId, c.sent!.requestId);
+  });
   testWidgets(
     'startup retries failed discovery indefinitely with a bounded delay',
     (tester) async {
@@ -391,7 +473,7 @@ void main() {
       final p = TestPlatform(client: client, store: SessionCorrelation());
       client.snapshot = api.Status(
         metadata: fixture.metadata()..instanceId = client.instance,
-        activeProfileId: p.config.profile.id,
+        activeProfileId: p.profile.id,
         nodeId: 'same-node',
         controlState: api.ControlState.CONTROL_STATE_REGISTERED,
       );
@@ -443,7 +525,7 @@ void main() {
     );
     client.value =
         fixture.makeAttempt(
-            profileId: p.config.profile.id,
+            profileId: p.profile.id,
             phase: api.EnrollmentPhase.ENROLLMENT_PHASE_REGISTERED,
           )
           ..metadata.instanceId = client.instance
@@ -451,7 +533,7 @@ void main() {
           ..accountId = 'account'
           ..networkId = 'network';
     client.snapshot
-      ..activeProfileId = p.config.profile.id
+      ..activeProfileId = p.profile.id
       ..nodeId = 'same-node'
       ..accountId = 'account'
       ..network = api.Network(id: 'network')
@@ -538,10 +620,7 @@ void main() {
     expect(find.text('trace_id: fixture-trace'), findsOneWidget);
     await tester.tap(find.text('server_key'));
     await tester.pumpAndSettle();
-    expect(
-      client.requests.single.profile.profileId,
-      platform.config.profile.id,
-    );
+    expect(client.requests.single.profile.profileId, platform.profile.id);
 
     await tester.tap(find.text('Показать ещё'));
     await tester.pumpAndSettle();
@@ -684,12 +763,12 @@ void main() {
     final client = trust_fixture.TrustClient();
     final p = TestPlatform(client: client)..originalAttempt();
     client.identity = trust_fixture.announcement(
-      profile: p.config.profile.id,
+      profile: p.profile.id,
       trusted: true,
     );
     final s = await UiSession.open(p, cancelled: () => false);
     await s.initialize();
-    await s.trust.bind(p.config.profile);
+    await s.trust.bind(p.profile);
     expect(s.trust.trusted, isTrue);
     final old = s.trust.observation!;
     client.value.metadata.revision += 1;
@@ -745,7 +824,7 @@ void main() {
   test('session browser seam accepts only the current explicit action and stops after close', () async {
     final p = TestPlatform()..originalAttempt();
     final now = DateTime.now().toUtc();
-    p.client.value = fixture.makeAttempt(profileId: p.config.profile.id)
+    p.client.value = fixture.makeAttempt(profileId: p.profile.id)
       ..createdAt = Timestamp.fromDateTime(now)
       ..deadline = Timestamp.fromDateTime(now.add(const Duration(minutes: 22)));
     p.client.value.browserAction.expiresAt = Timestamp.fromDateTime(
@@ -846,6 +925,8 @@ void main() {
     'shell shows safe startup error, retries same platform and renders real enrollment panel',
     (tester) async {
       final p = TestPlatform()..failConfig = true;
+      p.profile.clearId();
+      p.client.snapshot.clearActiveProfileId();
       await tester.pumpWidget(
         MainApp(dashboardStore: const BoardStore(null), platform: p),
       );
@@ -874,7 +955,7 @@ void main() {
       final platform = TestPlatform(client: client);
       client.snapshot = api.Status(
         metadata: fixture.metadata()..instanceId = client.instance,
-        activeProfileId: platform.config.profile.id,
+        activeProfileId: platform.profile.id,
         nodeId: 'same-node',
         accountId: 'account',
         network: api.Network(id: 'network'),

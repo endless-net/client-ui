@@ -13,6 +13,14 @@ abstract interface class EnrollmentClient {
     api.TrustServerIdentityRequest request,
     Duration timeout,
   );
+  Future<api.ListProfilesResponse> profiles(
+    api.ListProfilesRequest request,
+    Duration timeout,
+  );
+  Future<String> createProfile(
+    api.CreateProfileRequest request,
+    Duration timeout,
+  );
   Future<api.EnrollmentAttempt> enroll(
     api.EnrollRequest request,
     Duration timeout,

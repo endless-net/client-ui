@@ -54,6 +54,20 @@ class MemoryCorrelation implements CorrelationStore {
 }
 
 class FakeClient implements EnrollmentClient {
+  @override
+  Future<api.ListProfilesResponse> profiles(
+    api.ListProfilesRequest request,
+    Duration timeout,
+  ) async => throw UnimplementedError('unexpected discovery');
+
+  @override
+  Future<String> createProfile(
+    api.CreateProfileRequest request,
+    Duration timeout,
+  ) async {
+    throw UnimplementedError('unexpected profile creation');
+  }
+
   Duration? attemptTimeout;
   int enrolls = 0;
   int lookups = 0;

@@ -9,7 +9,6 @@ Map<String, Object> launchValues() => {
   'schema': 1,
   'instance_id': '1bf2f0fa-10d6-4bd7-8a2c-969596194c40',
   'server_sid': 'S-1-5-18',
-  'profile_id': '0b6e11e3-3daa-4846-92ed-e07b6d8ce566',
   'control_origin': 'https://control.example',
   'connect_timeout_ms': 2000,
   'write_timeout_ms': 2000,
@@ -29,7 +28,9 @@ UiLaunchConfig decode(
 
 void main() {
   test('installed policy uses the current runtime instance on each read', () {
-    final policy = launchValues()..remove('instance_id');
+    final policy = launchValues()
+      ..remove('instance_id')
+      ..['profile_id'] = 'obsolete-id';
     for (final instance in [
       '34b5fbe6-9641-4c73-8ae4-974123fa2e52',
       '258d48c3-f86f-4b7f-9d14-53da3b76a628',
@@ -85,9 +86,7 @@ void main() {
       config.pipe.path,
       r'\\.\pipe\endlessnet-client-1bf2f0fa-10d6-4bd7-8a2c-969596194c40',
     );
-    expect(config.profile.controlOrigin, 'https://control.example');
-    config.profile.controlOrigin = 'https://foreign.example';
-    expect(config.profile.controlOrigin, 'https://control.example');
+    expect(config.controlOrigin, 'https://control.example');
     expect(config.rpcTimeout, const Duration(seconds: 30));
     expect(config.journalMaxBytes, 65536);
     expect(config.contractSha256, clientContractSha256);

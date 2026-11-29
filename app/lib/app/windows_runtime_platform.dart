@@ -1,5 +1,10 @@
 import 'dart:io';
 
+import 'package:endlessnet_client_api/client_api.dart' as api;
+
+import '../client/call_failure.dart';
+import '../client/enrollment_client.dart';
+
 import '../client/windows_correlation_store.dart';
 import '../client/windows_pipe.dart';
 import 'launch_config.dart';
@@ -63,12 +68,19 @@ final class WindowsUiRuntimePlatform implements UiRuntimePlatform {
       expectedContractSha256: config.contractSha256,
       maxFailureBytes: config.failureMaxBytes,
     );
-    return UiClientConnection(
-      connection.client,
-      connection.close,
-      connectivity: connection.client,
-      pipeProblem: () => connection.pipeProblem,
-    );
+    try {
+      final profile = await readActiveProfile(connection.client, config);
+      return UiClientConnection(
+        connection.client,
+        connection.close,
+        profile: profile,
+        connectivity: connection.client,
+        pipeProblem: () => connection.pipeProblem,
+      );
+    } catch (_) {
+      await connection.close();
+      rethrow;
+    }
   }
 
   @override
@@ -95,4 +107,38 @@ final class WindowsUiRuntimePlatform implements UiRuntimePlatform {
 
   @override
   Future<bool> openBrowser(Uri url) => openWindowsBrowser(url, _libraryPath);
+}
+
+Future<api.Profile> readActiveProfile(
+  EnrollmentClient client,
+  UiLaunchConfig config,
+) async {
+  final status = await client
+      .status(config.rpcTimeout)
+      .timeout(config.rpcTimeout);
+  if (status.metadata.instanceId != config.pipe.instanceId ||
+      status.metadata.revision.isZero) {
+    throw ClientCallFailure.protocol();
+  }
+  final id = status.activeProfileId;
+  if (id.isNotEmpty) {
+    final page = await client
+        .profiles(
+          api.ListProfilesRequest(page: api.PageRequest(pageSize: 1)),
+          config.rpcTimeout,
+        )
+        .timeout(config.rpcTimeout);
+    final matches = page.profiles;
+    if (page.page.metadata.instanceId != status.metadata.instanceId ||
+        BigInt.parse(page.page.metadata.revision.toStringUnsigned()) <
+            BigInt.parse(status.metadata.revision.toStringUnsigned()) ||
+        page.activeProfileId != id ||
+        matches.length != 1 ||
+        !matches.single.active ||
+        matches.single.id != id ||
+        matches.single.controlOrigin != config.controlOrigin) {
+      throw ClientCallFailure.protocol();
+    }
+  }
+  return api.Profile(id: id, controlOrigin: config.controlOrigin);
 }

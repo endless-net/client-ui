@@ -265,7 +265,7 @@ extern "C" __declspec(dllexport) UINT __stdcall PrepareMachine(MSIHANDLE session
 }
 
 
-// Resolve the UI's public profile from the preserved, installed SCM settings.
+// Resolve the UI's control origin from the preserved, installed SCM settings.
 // No credentials are returned to the UI or written into its policy.
 extern "C" __declspec(dllexport) UINT __stdcall WriteUiPolicy(MSIHANDLE session) {
   DWORD size = 0;
@@ -277,20 +277,15 @@ extern "C" __declspec(dllexport) UINT __stdcall WriteUiPolicy(MSIHANDLE session)
   if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"Environment", RRF_RT_REG_MULTI_SZ,
                   nullptr, values.data(), &size) != ERROR_SUCCESS || values.back() || values[values.size()-2])
     return Fail(session, L"UI service settings read");
-  std::wstring profile, origin;
+  std::wstring origin;
   for (const auto* p = values.data(); *p; p += wcslen(p) + 1) {
     const std::wstring entry(p);
-    const std::wstring profilePrefix = L"ENDLESSNET_CLIENT_DEFAULT_PROFILE_ID=";
     const std::wstring originPrefix = L"ENDLESSNET_CLIENT_CONTROL_ORIGIN=";
-    if (entry.rfind(profilePrefix, 0) == 0) { if (!profile.empty()) return Fail(session, L"duplicate profile"); profile = entry.substr(profilePrefix.size()); }
     if (entry.rfind(originPrefix, 0) == 0) { if (!origin.empty()) return Fail(session, L"duplicate origin"); origin = entry.substr(originPrefix.size()); }
   }
-  GUID guid{};
-  if (profile.size() != 36 || FAILED(IIDFromString((L"{" + profile + L"}").c_str(), &guid)) ||
-      CanonicalGuid(guid) != profile || IsEqualGUID(guid, GUID_NULL) ||
-      origin.rfind(L"https://", 0) != 0 || origin.size() < 9 || origin.size() > 256 ||
+  if (origin.rfind(L"https://", 0) != 0 || origin.size() < 9 || origin.size() > 256 ||
       origin.substr(8).find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789.-:") != std::wstring::npos)
-    return Fail(session, L"UI public profile format");
+    return Fail(session, L"UI control origin format");
   PWSTR folder = nullptr;
   if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &folder))) return Fail(session, L"UI ProgramData");
   const auto directory = std::wstring(folder) + L"\\EndlessNet\\Client\\";
@@ -301,8 +296,7 @@ extern "C" __declspec(dllexport) UINT __stdcall WriteUiPolicy(MSIHANDLE session)
   GUID temporaryId{};
   if (FAILED(CoCreateGuid(&temporaryId))) return Fail(session, L"UI temporary name");
   const auto temporary = directory + CanonicalGuid(temporaryId) + L".tmp";
-  const std::wstring json = L"{\"schema\":1,\"profile_id\":\"" + profile +
-      L"\",\"control_origin\":\"" + origin + L"\",\"server_sid\":\"S-1-5-18\","
+  const std::wstring json = L"{\"schema\":1,\"control_origin\":\"" + origin + L"\",\"server_sid\":\"S-1-5-18\","
       L"\"connect_timeout_ms\":2000,\"write_timeout_ms\":2000,\"rpc_timeout_ms\":30000,"
       L"\"poll_interval_seconds\":2,\"journal_max_bytes\":65536,\"pending_write_max_bytes\":262144,\"failure_max_bytes\":16384}";
   const std::string bytes(json.begin(), json.end()); // All fields validated ASCII.

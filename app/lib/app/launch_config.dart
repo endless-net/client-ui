@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:endlessnet_client_api/client_api.dart' as api;
-
 import '../client/contract_identity.dart';
 import '../client/windows_pipe_config.dart';
 
@@ -27,15 +25,14 @@ final class UiConfigurationFailure implements Exception {
 final class UiLaunchConfig {
   UiLaunchConfig._(
     this.pipe,
-    this._profile,
+    this.controlOrigin,
     this.rpcTimeout,
     this.pollInterval,
     this.journalMaxBytes,
     this.failureMaxBytes,
   );
   final WindowsPipeConfig pipe;
-  final api.Profile _profile;
-  api.Profile get profile => api.Profile.fromBuffer(_profile.writeToBuffer());
+  final String controlOrigin;
   final Duration rpcTimeout;
   final Duration pollInterval;
   final int journalMaxBytes;
@@ -46,7 +43,6 @@ final class UiLaunchConfig {
     'schema',
     'instance_id',
     'server_sid',
-    'profile_id',
     'control_origin',
     'connect_timeout_ms',
     'write_timeout_ms',
@@ -67,6 +63,8 @@ final class UiLaunchConfig {
         throw const UiConfigurationFailure();
       }
       final map = _FlatJson(utf8.decode(bytes)).read();
+      // Installed policies may retain an obsolete installer-supplied ID.
+      if (runtimeInstance != null) map.remove('profile_id');
       final expected = runtimeInstance == null
           ? keys
           : keys.difference({'instance_id'});
@@ -94,17 +92,12 @@ final class UiLaunchConfig {
 
       final originText = text('control_origin');
       final origin = Uri.tryParse(originText);
-      final id = text('profile_id');
       if (origin == null ||
           origin.scheme != 'https' ||
           origin.userInfo.isNotEmpty ||
           origin.hasQuery ||
           origin.hasFragment ||
-          origin.origin != originText ||
-          !RegExp(
-            r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-          ).hasMatch(id) ||
-          id == '00000000-0000-0000-0000-000000000000') {
+          origin.origin != originText) {
         throw const UiConfigurationFailure();
       }
       return UiLaunchConfig._(
@@ -124,7 +117,7 @@ final class UiLaunchConfig {
             1024 * 1024,
           ),
         ),
-        api.Profile(id: id, controlOrigin: originText),
+        originText,
         Duration(milliseconds: number('rpc_timeout_ms', 1, 30000)),
         Duration(seconds: number('poll_interval_seconds', 1, 30)),
         number('journal_max_bytes', 8192, 16 * 1024 * 1024),

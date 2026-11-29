@@ -282,6 +282,18 @@ void main() {
     },
   );
 
+  test('removing the active profile invalidates the bound session', () async {
+    final client = ConnectivityFixture();
+    final c = controller(client);
+    addTearDown(c.dispose);
+    await c.bind(profile());
+    client.value.clearActiveProfileId();
+    await c.refresh();
+    expect(c.fresh, isFalse);
+    expect(c.readFailure?.problem, ConnectivityReadProblem.wrongProfile);
+    expect(c.canConnect, isFalse);
+  });
+
   test('older generation/profile response and disposed command cannot overwrite the new binding', () async {
     final client = ConnectivityFixture();
     final c = controller(client);

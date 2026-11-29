@@ -316,8 +316,7 @@ final class ConnectivityController extends ChangeNotifier {
           revision < BigInt.parse(previous.revision.toStringUnsigned())) {
         throw ConnectivityReadProblem.staleRevision;
       }
-      if (value.activeProfileId.isNotEmpty &&
-          value.activeProfileId != _profile!.id) {
+      if (value.activeProfileId != _profile!.id) {
         throw ConnectivityReadProblem.wrongProfile;
       }
       final old = _snapshot;

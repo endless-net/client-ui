@@ -252,6 +252,24 @@ final class GrpcEnrollmentClient
   }
 
   @override
+  Future<api.ListProfilesResponse> profiles(
+    api.ListProfilesRequest request,
+    Duration timeout,
+  ) => _invoke(() => _client.listProfiles(request, options: _options(timeout)));
+
+  @override
+  Future<String> createProfile(
+    api.CreateProfileRequest request,
+    Duration timeout,
+  ) async {
+    final response = await _invoke(
+      () => _client.createProfile(request, options: _options(timeout)),
+    );
+    if (response.profile.profileId.isEmpty) throw ClientCallFailure.protocol();
+    return response.profile.profileId;
+  }
+
+  @override
   Future<api.EnrollmentAttempt> enroll(
     api.EnrollRequest request,
     Duration timeout,
