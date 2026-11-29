@@ -281,7 +281,11 @@ class _MainAppState extends State<MainApp> {
     if (connection == null || !connection.fresh) return;
     final status = connection.snapshot;
     if (status == null) return;
-    _updates?.selectTarget(status.activeProfileId, status.accountId, status.windowsUpdatePolicy.targetTag);
+    _updates?.selectTarget(
+      status.activeProfileId,
+      status.accountId,
+      status.windowsUpdatePolicy.targetTag,
+    );
   }
 
   void _observeConnectivity() {
