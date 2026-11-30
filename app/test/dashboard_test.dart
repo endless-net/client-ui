@@ -144,6 +144,7 @@ class _NetworkPeers implements PeerClient {
             id: 'one',
             hostname: 'Ноутбук',
             selectedPath: api.PathKind.PATH_KIND_DIRECT,
+            selectedEndpoint: '198.51.100.21:1536',
             overlayAddresses: ['100.64.0.8'],
             candidates: [
               api.PathCandidate(
@@ -153,11 +154,20 @@ class _NetworkPeers implements PeerClient {
               api.PathCandidate(
                 kind: api.PathKind.PATH_KIND_DIRECT,
                 endpoint: '198.51.100.21:1536',
-              ),
+              )..ensureRtt().nanos = 42000000,
             ],
           )
-        else
+        else ...[
           api.Peer(id: 'two', hostname: 'Станция'),
+          api.Peer(
+            id: 'three',
+            selectedPath: api.PathKind.PATH_KIND_RELAY,
+            candidates: [
+              api.PathCandidate(kind: api.PathKind.PATH_KIND_RELAY)
+                ..ensureRtt().nanos = 17000000,
+            ],
+          ),
+        ],
       ],
       page: api.PageResponse(
         metadata: metadata,
@@ -194,6 +204,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Ноутбук'), findsOneWidget);
       expect(find.text('100.64.0.8'), findsOneWidget);
+      expect(find.text('42 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('Direct'), table ? findsOneWidget : findsNothing);
       expect(
         find.text('192.0.2.21:62720\n198.51.100.21:1536'),
@@ -208,6 +219,7 @@ void main() {
         find.text('Не подтверждён'),
         table ? findsOneWidget : findsNothing,
       );
+      expect(find.text('17 мс'), table ? findsOneWidget : findsNothing);
       expect(client.calls, ['', 'second-page']);
     });
   }

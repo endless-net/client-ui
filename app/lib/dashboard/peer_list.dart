@@ -142,6 +142,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               columns: const [
                 DataColumn(label: Text('Устройство')),
                 DataColumn(label: Text('Путь')),
+                DataColumn(label: Text('Пинг')),
                 DataColumn(label: Text('Адрес EndlessNet')),
                 DataColumn(label: Text('Полученные IP:порт')),
               ],
@@ -158,6 +159,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                           api.PathKind.PATH_KIND_RELAY => 'Relay',
                           _ => 'Не подтверждён',
                         }),
+                      ),
+                      DataCell(
+                        Text(_ping(peer, paths[peer.id] ?? peer.selectedPath)),
                       ),
                       DataCell(
                         SelectableText(
@@ -201,6 +205,26 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           ),
       ],
     );
+  }
+
+  String _ping(api.Peer peer, api.PathKind path) {
+    if (path != peer.selectedPath ||
+        (path != api.PathKind.PATH_KIND_DIRECT &&
+            path != api.PathKind.PATH_KIND_RELAY)) {
+      return '—';
+    }
+    for (final candidate in peer.candidates) {
+      if (candidate.kind != path || !candidate.hasRtt()) continue;
+      if (path == api.PathKind.PATH_KIND_DIRECT &&
+          (peer.selectedEndpoint.isEmpty ||
+              candidate.endpoint != peer.selectedEndpoint)) {
+        continue;
+      }
+      final rtt = candidate.rtt;
+      final ms = rtt.seconds.toInt() * 1000 + (rtt.nanos / 1000000).round();
+      return ms == 0 && rtt.nanos > 0 ? '<1 мс' : '$ms мс';
+    }
+    return '—';
   }
 
   String _endpoints(api.Peer peer) {
