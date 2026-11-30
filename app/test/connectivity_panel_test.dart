@@ -571,8 +571,6 @@ void main() {
     'client.connection.map_revision_rollback':
         'Получена карта с ревизией ниже уже подтверждённой.',
     'client.connection.signed_map_expired': 'Срок приёма подписанной карты истёк. Для применения требуется свежая карта.',
-    'client.connection.node_renewal_denied':
-        'Сервер отклонил запрос на продление учётных данных устройства.',
     'client.connection.permission_revoked':
         'Разрешение на передачу трафика через туннель отозвано.',
     'client.connection.map_issue_time_rollback': 'Время выпуска полученной карты раньше времени выпуска уже подтверждённой карты.',

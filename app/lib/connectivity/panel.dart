@@ -147,7 +147,6 @@ class ConnectivityPanel extends StatelessWidget {
   }) {
     final operation = switch (f.reasonKey) {
       'client.connection.signed_map_expired' => 'Срок приёма подписанной карты истёк. Для применения требуется свежая карта. (client.connection.signed_map_expired)',
-      'client.connection.node_renewal_denied' => 'Сервер отклонил запрос на продление учётных данных устройства. (client.connection.node_renewal_denied)',
       'client.connection.permission_revoked' => 'Разрешение на передачу трафика через туннель отозвано. (client.connection.permission_revoked)',
       'client.connection.access_denied' => 'Доступ к подключению запрещён. За уточнением причины обратитесь к администратору доступа. (client.connection.access_denied)',
       'client.connection.map_revision_rollback' =>
@@ -173,9 +172,6 @@ class ConnectivityPanel extends StatelessWidget {
       _ => null,
     };
     if (operation != null) return operation;
-    if (f.reasonKey == 'client.connection.node_renewal_unresolved') {
-      return 'Не подтверждён результат обновления доступа устройства. Вход пользователя не заменяет этот результат; требуется проверка владельцем сервиса.';
-    }
     if (f.reasonKey == 'client.connection.registration_revoked') {
       return 'Регистрация устройства отозвана. Для возврата нужен новый авторизованный допуск; переподключение не восстанавливает прежнее право.';
     }
