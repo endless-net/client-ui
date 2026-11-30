@@ -758,9 +758,6 @@ void main() {
         find.textContaining('действуют правила последней применённой карты.'),
         findsOneWidget,
       );
-      client.value.credential = api.CredentialStatus(
-        state: api.CredentialState.CREDENTIAL_STATE_EXPIRED,
-      );
       client.value.session = api.Session(
         state: api.SessionState.SESSION_STATE_EXPIRED,
       );
@@ -777,10 +774,6 @@ void main() {
       ]);
       await c.refresh();
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Учётные данные устройства истекли.'),
-        findsOneWidget,
-      );
       expect(find.textContaining('Сеанс пользователя истёк.'), findsOneWidget);
       expect(
         find.text('Очистка сетевых ресурсов не подтверждена.'),

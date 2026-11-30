@@ -20,7 +20,10 @@ api.Status disconnected() => api.Status(
   activeProfileId: 'profile',
   nodeId: 'node',
   network: api.Network(id: 'network'),
-  storedState: api.StoredStatePresence(nodeCredentialPresent: true),
+  storedState: api.StoredStatePresence(
+    identityPrivateKeyPresent: true,
+    tunnelPrivateKeyPresent: true,
+  ),
   serviceState: api.ServiceState.SERVICE_STATE_DISCONNECTED,
   connectionPhase: api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED,
   intent: api.ConnectionIntent(

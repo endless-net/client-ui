@@ -206,7 +206,8 @@ final class ConnectivityController extends ChangeNotifier {
       _snapshot?.activeProfileId == _profile?.id &&
       (_snapshot?.nodeId.isNotEmpty ?? false) &&
       (_snapshot?.network.id.isNotEmpty ?? false) &&
-      (_snapshot?.storedState.nodeCredentialPresent ?? false);
+      (_snapshot?.storedState.identityPrivateKeyPresent ?? false) &&
+      (_snapshot?.storedState.tunnelPrivateKeyPresent ?? false);
   bool _hasReason(String reason) =>
       _fresh &&
       (_snapshot?.failures.any((failure) => failure.reasonKey == reason) ??

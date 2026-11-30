@@ -541,7 +541,10 @@ void main() {
       ..nodeId = 'same-node'
       ..accountId = 'account'
       ..network = api.Network(id: 'network')
-      ..storedState = api.StoredStatePresence(nodeCredentialPresent: true)
+      ..storedState = api.StoredStatePresence(
+        identityPrivateKeyPresent: true,
+        tunnelPrivateKeyPresent: true,
+      )
       ..controlState = api.ControlState.CONTROL_STATE_NOT_REGISTERED
       ..connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED;
     // No prior attempt exists before the explicit enrollment action.

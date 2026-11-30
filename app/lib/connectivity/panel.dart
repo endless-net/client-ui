@@ -522,13 +522,6 @@ class ConnectivityPanel extends StatelessWidget {
                 ),
               if (!simple &&
                   c.fresh &&
-                  s?.credential.state ==
-                      api.CredentialState.CREDENTIAL_STATE_EXPIRED)
-                const Text(
-                  'Учётные данные устройства истекли. Требуется восстановить право доступа.',
-                ),
-              if (!simple &&
-                  c.fresh &&
                   s?.session.state == api.SessionState.SESSION_STATE_EXPIRED)
                 const Text(
                   'Сеанс пользователя истёк. Для действий учётной записи войдите снова; это не продлевает право устройства.',
