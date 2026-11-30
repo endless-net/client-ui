@@ -143,6 +143,10 @@ class ConnectivityPanel extends StatelessWidget {
 
   String _reason(api.Failure f) {
     final operation = switch (f.reasonKey) {
+      'client.connection.signed_map_expired' => 'Срок приёма подписанной карты истёк. Для применения требуется свежая карта. (client.connection.signed_map_expired)',
+      'client.connection.node_renewal_denied' => 'Сервер отклонил запрос на продление учётных данных устройства. (client.connection.node_renewal_denied)',
+      'client.connection.permission_revoked' => 'Разрешение на передачу трафика через туннель отозвано. (client.connection.permission_revoked)',
+      'client.connection.access_denied' => 'Доступ к подключению запрещён. За уточнением причины обратитесь к администратору доступа. (client.connection.access_denied)',
       'client.connection.map_revision_rollback' =>
         'Получена карта с ревизией ниже уже подтверждённой.',
       'client.connection.map_issue_time_rollback' => 'Время выпуска полученной карты раньше времени выпуска уже подтверждённой карты.',
@@ -226,7 +230,7 @@ class ConnectivityPanel extends StatelessWidget {
       return 'Безопасное время выполнения не подтверждено. Проверьте службу и часы устройства.';
     }
     return switch (f.code) {
-      api.ErrorCode.ERROR_CODE_POLICY_BLOCKED => 'Разрешение отозвано, истекло или не подтверждено. Если регистрация отозвана, для возврата нужен новый авторизованный допуск. Повтор подключения не восстанавливает прежнее право.',
+      api.ErrorCode.ERROR_CODE_POLICY_BLOCKED => 'Политика доступа заблокировала подключение. Подробная причина неизвестна (ERROR_CODE_POLICY_BLOCKED).',
       api.ErrorCode.ERROR_CODE_PERMISSION_REQUIRED =>
         'Недостаточно локальных разрешений.',
       api.ErrorCode.ERROR_CODE_RESOURCE_CONFLICT =>
@@ -511,7 +515,7 @@ class ConnectivityPanel extends StatelessWidget {
                   s?.controlState ==
                       api.ControlState.CONTROL_STATE_OFFLINE_CACHE)
                 const Text(
-                  'Новые соединения запрещены. Существующие потоки ограничены исходным сроком разрешения.',
+                  'До восстановления связи с сервером действуют правила последней применённой карты.',
                 ),
               if (!simple &&
                   c.fresh &&

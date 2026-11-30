@@ -276,10 +276,9 @@ Functional и component design tests библиотеки запускаются
 
 Обычный Windows release включает готовый `EndlessNet-v0.MINOR.PATCH-windows-amd64.msi`.
 В нём уже задан `https://endlessnet.ru`; ServiceProfile/UiPolicy пользователь
-не готовит. Внутренние значения входят в Client runtime как `install-defaults.json`.
-Идентификатор установки, SID пользователя и локальный IPv4 endpoint определяются
-на целевой Windows. Для endpoint используется существующая модель Client с одним
-активным default IPv4 интерфейсом; NAT discovery этим не объявляется.
+не готовит. Значения по умолчанию встроены в службу Client.
+Идентификатор установки и SID пользователя определяются на целевой Windows.
+Служба выбирает IPv4 при запуске.
 
 Для ручной сборки того же пакета (WiX 7, CMake, Visual Studio C++, Go 1.27.4 и Flutter):
 
@@ -287,8 +286,7 @@ Functional и component design tests библиотеки запускаются
 ./scripts/build-windows-installer.ps1 -UIBundle <flutter-release-bundle> -ClientBundle <client-runtime-bundle> -Version 0.5.0 -OutputDir <output>
 ```
 
-Client bundle содержит `client.exe`, `wintun.dll`, `WINTUN-LICENSE.txt` и
-`install-defaults.json` из producer build. UI executable version совпадает с MSI;
+Client bundle содержит `client.exe`, драйверные DLL и их лицензии из producer build. UI executable version совпадает с MSI;
 для сборки используется `flutter build windows --release --build-name=0.5.0`.
 Builder автоматически формирует и проверяет настройки настоящими Client/UI
 валидаторами. GitHub workflow делает это при сборке Windows, используя exact

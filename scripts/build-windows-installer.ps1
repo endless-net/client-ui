@@ -26,14 +26,10 @@ New-Item -ItemType Directory -Force -Path $output | Out-Null
 $work = Join-Path ([IO.Path]::GetTempPath()) ('endlessnet-msi-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
-    $defaultsPath = Join-Path $ClientBundle 'install-defaults.json'
-    $defaults = Get-Content -LiteralPath $defaultsPath -Raw | ConvertFrom-Json
-    # validate-config uses a TEST-NET address. The MSI resolves its actual
-    # endpoint on the target machine through ENDLESSNET_LOCAL_ENDPOINT.
-    $endpoint = '192.0.2.1:' + $defaults.ENDLESSNET_CLIENT_CONNECTION_LISTEN_PORT
+    $endpoint = '192.0.2.1:51820' # validation fixture only
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $data = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'EndlessNet\Client'
-    & go -C $repo run ./scripts/installer configure --policy --defaults $defaultsPath --server $Server --endpoint $endpoint --sid $sid --state-directory (Join-Path $data 'state') --output $work
+    & go -C $repo run ./scripts/installer configure --policy --server $Server --endpoint $endpoint --sid $sid --state-directory (Join-Path $data 'state') --output $work
     if ($LASTEXITCODE) { throw 'Cannot prepare installation configuration' }
     $ServiceProfile = Join-Path $work 'service.json'
     $UiPolicy = Join-Path $work 'policy.json'

@@ -570,6 +570,11 @@ void main() {
   for (final entry in {
     'client.connection.map_revision_rollback':
         'Получена карта с ревизией ниже уже подтверждённой.',
+    'client.connection.signed_map_expired': 'Срок приёма подписанной карты истёк. Для применения требуется свежая карта.',
+    'client.connection.node_renewal_denied':
+        'Сервер отклонил запрос на продление учётных данных устройства.',
+    'client.connection.permission_revoked':
+        'Разрешение на передачу трафика через туннель отозвано.',
     'client.connection.map_issue_time_rollback': 'Время выпуска полученной карты раньше времени выпуска уже подтверждённой карты.',
     'client.connection.map_content_conflict': 'Для одной ревизии и времени выпуска получены карты с разным содержимым.',
     'client.connection.control_conflict': 'Сервер управления отклонил запрос из-за конфликта состояния (ABORTED).',
@@ -619,41 +624,34 @@ void main() {
       expect(client.connects, 0);
     });
   }
-  testWidgets(
-    'blocked target explains new authorized admission without claiming a confirmed revoke',
-    (tester) async {
-      final client = fixture.ConnectivityFixture();
-      client.value.serviceState = api.ServiceState.SERVICE_STATE_POLICY_BLOCKED;
-      client.value.failures.add(
-        api.Failure(
-          code: api.ErrorCode.ERROR_CODE_POLICY_BLOCKED,
-          reasonKey: 'client.connection.access_denied',
+  testWidgets('access denial identifies the reported reason', (tester) async {
+    final client = fixture.ConnectivityFixture();
+    client.value.serviceState = api.ServiceState.SERVICE_STATE_POLICY_BLOCKED;
+    client.value.failures.add(
+      api.Failure(
+        code: api.ErrorCode.ERROR_CODE_POLICY_BLOCKED,
+        reasonKey: 'client.connection.access_denied',
+      ),
+    );
+    final c = fixture.controller(client);
+    await c.bind(fixture.profile());
+    addTearDown(c.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: BrandTheme.dark(),
+        home: Scaffold(
+          body: SingleChildScrollView(child: ConnectivityPanel(controller: c)),
         ),
-      );
-      final c = fixture.controller(client);
-      await c.bind(fixture.profile());
-      addTearDown(c.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: BrandTheme.dark(),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ConnectivityPanel(controller: c),
-            ),
-          ),
-        ),
-      );
-      expect(
-        find.textContaining(
-          'Если регистрация отозвана, для возврата нужен новый авторизованный допуск',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Запрет подтверждён'), findsNothing);
-      expect(client.connects, 0);
-      expect(client.disconnects, 0);
-    },
-  );
+      ),
+    );
+    expect(
+      find.textContaining('Доступ к подключению запрещён.'),
+      findsOneWidget,
+    );
+    expect(find.text('Запрет подтверждён'), findsNothing);
+    expect(client.connects, 0);
+    expect(client.disconnects, 0);
+  });
   testWidgets(
     'acknowledged apply and Direct path remain separate from application availability',
     (tester) async {
@@ -757,7 +755,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('Новые соединения запрещены.'),
+        find.textContaining('действуют правила последней применённой карты.'),
         findsOneWidget,
       );
       client.value.credential = api.CredentialStatus(
