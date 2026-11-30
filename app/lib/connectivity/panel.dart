@@ -311,14 +311,17 @@ class ConnectivityPanel extends StatelessWidget {
     }
     final exchange = status.endpointExchange;
     if (!status.hasEndpointExchange()) return 'Нет данных о подтверждении';
+    final confirmationActive =
+        exchange.hasExpiresAt() &&
+        exchange.expiresAt.toDateTime().isAfter(DateTime.now());
     if (!exchange.acknowledged) {
+      if (exchange.hasLastConfirmedAt() && confirmationActive) return 'Онлайн';
       return exchange.hasDispatchedAt()
           ? 'Ожидаем подтверждения'
           : 'Подготовка отправки';
     }
     if (!exchange.announcedOnline) return 'Сервер подтвердил отключение';
-    if (!exchange.hasExpiresAt() ||
-        !exchange.expiresAt.toDateTime().isAfter(DateTime.now())) {
+    if (!confirmationActive) {
       return 'Срок подтверждения истёк';
     }
     return 'Онлайн';
