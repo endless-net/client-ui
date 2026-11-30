@@ -85,6 +85,7 @@ jobs:
       - name: Native desktop archive
         shell: bash
         env:
+          WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.WINDOWS_UPDATE_PUBLIC_KEY }}
           BUILD_TARGET: ${{ matrix.target }}
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/ci build --target "$BUILD_TARGET"
@@ -122,13 +123,9 @@ jobs:
           pattern: client-ui-*
           merge-multiple: true
           path: .artifacts
-      - name: Import EndlessNet release signing key
-        shell: pwsh
-        env:
-          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
-          WINDOWS_CODESIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PFX_PASSWORD }}
-        run: ./scripts/import-release-signing-certificate.ps1
       - name: Publish exact checked tag
         env:
+          WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.WINDOWS_UPDATE_PUBLIC_KEY }}
+          WINDOWS_UPDATE_SEED: ${{ secrets.WINDOWS_UPDATE_SEED }}
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/ci publish

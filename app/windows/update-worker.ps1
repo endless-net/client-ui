@@ -101,12 +101,13 @@ try {
     $current = [version](@($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart) -join '.')
     if ([version]$Version -le $current) { throw 'Expected a newer version' }
     $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.SslProtocols = [Security.Authentication.SslProtocols]::Tls13
     $handler.AllowAutoRedirect = $false
     $http = [Net.Http.HttpClient]::new($handler)
     try {
         $http.DefaultRequestHeaders.UserAgent.ParseAdd('EndlessNet-Updater')
         $manifest = Save-ReleaseAsset 'windows-update.json' 16384
-        $proof = Save-ReleaseAsset 'windows-update.p7s' 32768
+        $proof = Save-ReleaseAsset 'windows-update.sig' 64
         $release = Read-SignedRelease $manifest $proof
         if ($release.version -cne $Version) { throw 'Release version mismatch' }
         $package = Save-ReleaseAsset "EndlessNet-v$Version-windows-amd64.msi" $release.msi.size

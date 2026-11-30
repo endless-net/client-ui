@@ -142,6 +142,9 @@ func verifyArtifact(out, name, head, target string, pin *installer) (string, err
 		metadata.SHA != hash || metadata.Target != target || metadata.Dirty == nil || *metadata.Dirty {
 		return "", fmt.Errorf("artifact differs from checked source: %s", name)
 	}
+	if pin != nil && metadata.UpdatePublicKey != os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY") {
+		return "", errors.New("installer update key differs from publication key")
+	}
 	if pin != nil && (metadata.ClientTag != pin.ClientTag || metadata.ClientCommit != pin.ClientCommit) {
 		return "", errors.New("installer Client pin differs")
 	}
@@ -200,15 +203,14 @@ func (r runner) publish(ctx context.Context, p profile, out string) error {
 		return err
 	}
 	manifest := filepath.Join(out, "windows-update.json")
-	signature := filepath.Join(out, "windows-update.p7s")
+	signature := filepath.Join(out, "windows-update.sig")
 	if err := writeJSON(manifest, map[string]any{
 		"schema": 1, "repository": repository, "version": tag[1:], "commit": head,
 		"msi": map[string]any{"sha256": assets[msi], "size": size}, "assets": assets,
 	}); err != nil {
 		return err
 	}
-	if err := r.exec(ctx, r.root, nil, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-		filepath.Join(r.root, "scripts", "sign-windows-release.ps1"), "-Manifest", manifest, "-Signature", signature); err != nil {
+	if err := signReleaseManifest(manifest, signature); err != nil {
 		return err
 	}
 	for _, name := range []string{manifest, signature} {
@@ -266,7 +268,7 @@ func (r runner) publishAssets(ctx context.Context, out, tag, head string, pin in
 	}
 	var release releaseInfo
 	if len(matches) == 0 {
-		notes := fmt.Sprintf("Source commit: %s\nWindows MSI includes Client %s (%s) and the standard https://endlessnet.ru configuration. Windows updates are authenticated by the EndlessNet release signature (windows-update.p7s).", head, pin.ClientTag, pin.ClientCommit)
+		notes := fmt.Sprintf("Source commit: %s\nWindows MSI includes Client %s (%s) and the standard https://endlessnet.ru configuration. Windows updates are authenticated by the EndlessNet release signature (windows-update.sig).", head, pin.ClientTag, pin.ClientCommit)
 		if err := r.exec(ctx, r.root, nil, "gh", "release", "create", tag, "--repo", repository, "--draft", "--verify-tag", "--target", head,
 			"--title", tag, "--generate-notes", "--notes", notes); err != nil {
 			return err

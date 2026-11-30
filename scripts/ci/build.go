@@ -25,15 +25,16 @@ type sourceState struct {
 	Truncated bool     `json:"dirty_paths_truncated"`
 }
 type identity struct {
-	Repository   string `json:"repository"`
-	Commit       string `json:"commit"`
-	Archive      string `json:"archive"`
-	SHA          string `json:"sha256"`
-	Target       string `json:"target"`
-	Flutter      string `json:"flutter,omitempty"`
-	Dart         string `json:"dart,omitempty"`
-	ClientTag    string `json:"client_tag,omitempty"`
-	ClientCommit string `json:"client_commit,omitempty"`
+	Repository      string `json:"repository"`
+	Commit          string `json:"commit"`
+	Archive         string `json:"archive"`
+	SHA             string `json:"sha256"`
+	Target          string `json:"target"`
+	Flutter         string `json:"flutter,omitempty"`
+	Dart            string `json:"dart,omitempty"`
+	UpdatePublicKey string `json:"update_public_key,omitempty"`
+	ClientTag       string `json:"client_tag,omitempty"`
+	ClientCommit    string `json:"client_commit,omitempty"`
 	sourceState
 }
 
@@ -79,6 +80,7 @@ func (r runner) writeIdentity(ctx context.Context, file, target string, pin *ins
 		return err
 	}
 	if pin != nil {
+		value.UpdatePublicKey = os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY")
 		value.ClientTag, value.ClientCommit = pin.ClientTag, pin.ClientCommit
 	} else {
 		value.Flutter, value.Dart = flutterVersion, dartVersion

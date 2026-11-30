@@ -116,7 +116,13 @@ final class GitHubReleases implements ReleaseSource {
   GitHubReleases({
     HttpClient Function()? clientFactory,
     this.metadataTimeout = const Duration(seconds: 30),
-  }) : _clientFactory = clientFactory ?? HttpClient.new;
+  }) : _clientFactory = clientFactory ?? _releaseClient;
+  static HttpClient _releaseClient() {
+    final context = SecurityContext(withTrustedRoots: true)
+      ..minimumTlsProtocolVersion = TlsProtocolVersion.tls1_3;
+    return HttpClient(context: context);
+  }
+
   final HttpClient Function() _clientFactory;
   final Duration metadataTimeout;
   final _clients = <HttpClient>{};

@@ -297,12 +297,13 @@ Build и publisher отклоняют pin, не совпадающий с latest
 `source.json` и release notes указывают bundled Client tag/commit.
 Установщик записывает в политику UI адрес сервера из настроек службы. UUID активного профиля возвращает сама служба.
 
-Публикатор GitHub Release требует отделённую подпись CMS
-`windows-update.p7s` для `windows-update.json`. Описание связывает версию,
-commit, SHA-256 и размер MSI. CI проверяет эту подпись закреплённым публичным
-сертификатом EndlessNet до создания релиза. Закрытый ключ передаётся
-одноразовому GitHub runner из двух секретов окружения `release` —
-`WINDOWS_CODESIGN_PFX_BASE64` и `WINDOWS_CODESIGN_PFX_PASSWORD`.
+Публикатор GitHub Release подписывает байты `windows-update.json` ключом Ed25519 и
+публикует 64-байтовую подпись `windows-update.sig`. Манифест связывает версию,
+commit, SHA-256 и размер MSI. Сборка MSI закрепляет 32-байтовый публичный ключ
+из переменной репозитория `WINDOWS_UPDATE_PUBLIC_KEY` (64 строчные hex-цифры).
+Публикатор получает соответствующий 32-байтовый seed в hex из секрета
+`WINDOWS_UPDATE_SEED` окружения `release` и проверяет подпись до публикации.
+Для перехода с CMS-канала требуется ручная установка первого MSI с новым ключом.
 
 UI проверяет GitHub Releases при запуске и каждую минуту. По подтверждению
 локальный интерфейс запускает `endlessnet-updater` через SCM с выбранной

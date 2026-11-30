@@ -93,6 +93,9 @@ try {
     if ($LASTEXITCODE) { throw 'Native installer configure failed' }
     & cmake --build (Join-Path $work 'native') --config Release
     if ($LASTEXITCODE) { throw 'Native installer build failed' }
+    if ($env:WINDOWS_UPDATE_PUBLIC_KEY -cnotmatch '^[0-9a-f]{64}$') { throw 'Expected Ed25519 public key in WINDOWS_UPDATE_PUBLIC_KEY' }
+    & go -C $repo build -trimpath -ldflags "-X main.publicKeyHex=$env:WINDOWS_UPDATE_PUBLIC_KEY" -o (Join-Path $bundle 'release-verify.exe') ./scripts/releaseverify
+    if ($LASTEXITCODE) { throw 'Cannot build release verifier' }
     $actions = Join-Path $work 'native/Release/endlessnet_installer_actions.dll'
     Copy-Item -LiteralPath (Join-Path $work 'native/Release/endlessnet_updater.exe') -Destination $bundle
     if ($Sign) {
