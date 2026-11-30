@@ -11,6 +11,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'connectivity_controller_test.dart' as fixture;
 
+final class LinkEvents extends fixture.ConnectivityFixture {
+  final watches = <StreamController<api.WatchEventsResponse>>[];
+  @override
+  Stream<api.WatchEventsResponse> watchEvents() {
+    final stream = StreamController<api.WatchEventsResponse>();
+    watches.add(stream);
+    return stream.stream;
+  }
+}
+
 final class DnsFixture extends fixture.ConnectivityFixture
     implements DiagnosticsClient {
   api.DnsApplication application =
@@ -65,6 +75,78 @@ final class TunnelPeers extends fixture.ConnectivityFixture
 }
 
 void main() {
+  testWidgets(
+    'API and Relay observations survive independent transitions and reset on wake',
+    (tester) async {
+      final client = LinkEvents();
+      final c = fixture.controller(client);
+      addTearDown(c.dispose);
+      final ready = c.bind(fixture.profile());
+      await tester.pump();
+      void send(int sequence, api.Status status) {
+        final event = api.WatchEventsResponse(metadata: status.metadata);
+        if (sequence == 1) {
+          event.snapshot = api.SnapshotEvent(
+            runtime: client.runtime,
+            status: status,
+          );
+        } else {
+          event.statusChanged = status;
+        }
+        event.mergeFromProto3Json({'sequence': sequence.toString()});
+        client.watches.last.add(event);
+      }
+
+      send(1, fixture.disconnected());
+      await tester.pump();
+      await ready;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BrandTheme.dark(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ConnectivityPanel(controller: c, simple: true),
+            ),
+          ),
+        ),
+      );
+      void labels(String apiState, String relayState) {
+        expect(find.text('API: $apiState'), findsOneWidget);
+        expect(find.text('Relay: $relayState'), findsOneWidget);
+      }
+
+      labels('нет свежих данных', 'нет свежих данных');
+      api.Status observed(api.LinkState apiState, api.LinkState relayState) =>
+          fixture.disconnected()
+            ..apiLink = api.LinkObservation(state: apiState)
+            ..relayLink = api.LinkObservation(state: relayState);
+      const connected = api.LinkState.LINK_STATE_CONNECTED;
+      send(2, observed(api.LinkState.LINK_STATE_RECONNECTING, connected));
+      await tester.idle();
+      await tester.pump();
+      labels('переподключение', 'подключено');
+      send(3, observed(connected, connected));
+      await tester.idle();
+      await tester.pump();
+      labels('подключено', 'подключено');
+      await tester.pump(const Duration(hours: 40));
+      final resumed = c.resume();
+      await tester.pump();
+      labels('нет свежих данных', 'нет свежих данных');
+      expect(client.watches, hasLength(2));
+      send(1, observed(connected, api.LinkState.LINK_STATE_CHECKING));
+      await tester.idle();
+      await tester.pump();
+      await resumed;
+      labels('подключено', 'проверка');
+      unawaited(client.watches.last.close());
+      await tester.idle();
+      await tester.pump();
+      labels('нет свежих данных', 'нет свежих данных');
+      unawaited(client.watches.first.close());
+    },
+  );
+
   testWidgets('device panel distinguishes target and locally applied map', (
     tester,
   ) async {
