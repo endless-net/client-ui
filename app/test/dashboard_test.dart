@@ -9,6 +9,7 @@ import 'package:endlessnet_client_ui/client/connectivity_client.dart';
 import 'package:endlessnet_client_ui/dashboard/board.dart';
 import 'package:endlessnet_client_ui/dashboard/home.dart';
 import 'package:endlessnet_client_ui/dashboard/peer_list.dart';
+import 'package:endlessnet_client_ui/dashboard/overlay_ping.dart';
 import 'package:endlessnet_client_ui/dashboard/server_board.dart';
 import 'package:endlessnet_client_ui/dashboard/telemetry.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
@@ -178,6 +179,43 @@ class _NetworkPeers implements PeerClient {
 }
 
 void main() {
+  test(
+    'ICMP replies distinguish RTT from unreachable and timeout messages',
+    () {
+      expect(
+        parseOverlayPing(
+          'Ответ от 100.64.0.8: число байт=32 время<1мс TTL=127',
+          windows: true,
+        ),
+        '<1 мс',
+      );
+      expect(
+        parseOverlayPing(
+          'Reply from 100.64.0.8: bytes=32 time=12ms TTL=128',
+          windows: true,
+        ),
+        '12 мс',
+      );
+      expect(
+        parseOverlayPing(
+          'Reply from 100.64.0.1: Destination host unreachable.',
+          windows: true,
+        ),
+        isNull,
+      );
+      expect(
+        parseOverlayPing(
+          '64 bytes from 100.64.0.8: icmp_seq=1 ttl=64 time=18.7 ms',
+          windows: false,
+        ),
+        '19 мс',
+      );
+      expect(
+        parseOverlayPing('Request timeout for icmp_seq 0', windows: false),
+        isNull,
+      );
+    },
+  );
   for (final table in [false, true]) {
     testWidgets('devices load names, addresses and pages (table=$table)', (
       tester,
@@ -188,6 +226,11 @@ void main() {
           home: Scaffold(
             body: NetworkPeerList(
               table: table,
+              probePing: (address) async {
+                expect(table, isTrue);
+                expect(address, '100.64.0.8');
+                return '31 мс';
+              },
               client: client,
               timeout: const Duration(seconds: 1),
               status: api.Status(
@@ -204,6 +247,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Ноутбук'), findsOneWidget);
       expect(find.text('100.64.0.8'), findsOneWidget);
+      expect(find.text('31 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('42 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('Direct'), table ? findsOneWidget : findsNothing);
       expect(

@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
 
+import 'overlay_ping.dart';
+
 class NetworkPeerList extends StatefulWidget {
   const NetworkPeerList({
     super.key,
@@ -15,8 +17,10 @@ class NetworkPeerList extends StatefulWidget {
     required this.timeout,
     required this.status,
     this.table = false,
+    this.probePing = probeOverlayPing,
   });
 
+  final Future<String?> Function(String) probePing;
   final bool table;
   final PeerClient client;
   final Duration timeout;
@@ -28,6 +32,44 @@ class NetworkPeerList extends StatefulWidget {
 
 class _NetworkPeerListState extends State<NetworkPeerList> {
   final _peers = <api.Peer>[];
+  final _uiPings = <(String, String), String?>{};
+  final _pendingPings = <(String, String)>{};
+  bool _probing = false;
+
+  void _refreshPings() {
+    if (!widget.table) return;
+    final targets = {
+      for (final peer in _peers)
+        if (peer.overlayAddresses.isNotEmpty)
+          (peer.id, peer.overlayAddresses.first),
+    };
+    _uiPings.removeWhere((key, _) => !targets.contains(key));
+    _pendingPings.retainAll(targets);
+    _pendingPings.addAll(targets);
+    if (!_probing) unawaited(_measurePings());
+  }
+
+  Future<void> _measurePings() async {
+    _probing = true;
+    try {
+      while (mounted && _pendingPings.isNotEmpty) {
+        final target = _pendingPings.first;
+        _pendingPings.remove(target);
+        final ping = await widget.probePing(target.$2);
+        if (!mounted) return;
+        if (_peers.any(
+          (peer) =>
+              peer.id == target.$1 &&
+              peer.overlayAddresses.firstOrNull == target.$2,
+        )) {
+          setState(() => _uiPings[target] = ping);
+        }
+      }
+    } finally {
+      _probing = false;
+    }
+  }
+
   var _nextPage = '';
   var _loading = true;
   var _failed = false;
@@ -98,11 +140,14 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         _failed = false;
         _loading = false;
       });
+      _refreshPings();
     } catch (error) {
       recordUiFailure('peers.list', error);
       if (!mounted) return;
       setState(() {
         _peers.clear();
+        _uiPings.clear();
+        _pendingPings.clear();
         _nextPage = '';
         _loading = false;
         _failed = true;
@@ -143,6 +188,10 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 DataColumn(label: Text('Устройство')),
                 DataColumn(label: Text('Путь')),
                 DataColumn(label: Text('Пинг')),
+                DataColumn(
+                  label: Text('Пинг из UI'),
+                  tooltip: 'ICMP до адреса EndlessNet',
+                ),
                 DataColumn(label: Text('Адрес EndlessNet')),
                 DataColumn(label: Text('Полученные IP:порт')),
               ],
@@ -162,6 +211,15 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                       ),
                       DataCell(
                         Text(_ping(peer, paths[peer.id] ?? peer.selectedPath)),
+                      ),
+                      DataCell(
+                        Text(
+                          _uiPings[(
+                                peer.id,
+                                peer.overlayAddresses.firstOrNull,
+                              )] ??
+                              '—',
+                        ),
                       ),
                       DataCell(
                         SelectableText(
