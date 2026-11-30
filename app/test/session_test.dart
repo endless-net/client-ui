@@ -147,12 +147,14 @@ final class InstalledLogsClient extends InstalledClient
     return api.ListRecentLogsResponse(
       logs: [
         api.LogEntry(
-          message: first
+          message: !first
               ? '{"time":"2026-11-22T00:00:00Z","level":"INFO",'
                     '"msg":"client.request","operation":"server_key",'
                     '"outcome":"success","code":"2xx","trace_id":"fixture-trace"}'
               : 'Попытка подключения запущена',
-          timestamp: Timestamp.fromDateTime(DateTime.utc(2026, 11, 22)),
+          timestamp: Timestamp.fromDateTime(
+            DateTime.utc(2026, 11, 22, first ? 0 : 1),
+          ),
         ),
       ],
       page: api.PageResponse(
@@ -622,12 +624,18 @@ void main() {
     expect(find.text('trace_id: fixture-trace'), findsOneWidget);
     await tester.tap(find.text('server_key'));
     await tester.pumpAndSettle();
-    expect(client.requests.single.profile.profileId, platform.profile.id);
+    expect(client.requests.first.profile.profileId, platform.profile.id);
+    expect(client.requests.map((r) => r.page.pageToken), ['', 'second-page']);
+    expect(find.text('Попытка подключения запущена'), findsNothing);
 
     await tester.tap(find.text('Показать ещё'));
     await tester.pumpAndSettle();
     expect(find.text('server_key'), findsOneWidget);
     expect(find.text('Попытка подключения запущена'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('server_key')).dy,
+      lessThan(tester.getTopLeft(find.text('Попытка подключения запущена')).dy),
+    );
     expect(find.text('Показать ещё'), findsNothing);
     expect(client.requests.last.page.pageToken, 'second-page');
     expect(

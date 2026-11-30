@@ -24,7 +24,8 @@ class LogsScreen extends StatefulWidget {
 class _LogsScreenState extends State<LogsScreen> {
   final _serviceLogs = <api.LogEntry>[];
   late List<Json> _uiLogs;
-  String _nextPage = '';
+  final _serviceScroll = ScrollController();
+  final _olderPages = <List<api.LogEntry>>[];
   String? _error;
   bool _loading = false;
 
@@ -35,23 +36,43 @@ class _LogsScreenState extends State<LogsScreen> {
     _loadServiceLogs();
   }
 
-  Future<void> _loadServiceLogs({String pageToken = ''}) async {
+  @override
+  void dispose() {
+    _serviceScroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadServiceLogs() async {
     if (_loading) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final page = await widget.readServiceLogs(pageToken);
-      if (!mounted) return;
-      setState(() {
+      // ListRecentLogs pages a bounded snapshot from oldest to newest.
+      final pages = <List<api.LogEntry>>[];
+      final seen = <String>{};
+      var token = '';
+      do {
+        final page = await widget.readServiceLogs(token);
+        if (!mounted) return;
         if (page == null) {
-          _error = 'Служба Client недоступна.';
+          setState(() => _error = 'Служба Client недоступна.');
           return;
         }
-        if (pageToken.isEmpty) _serviceLogs.clear();
-        _serviceLogs.addAll(page.logs);
-        _nextPage = page.page.nextPageToken;
+        if (page.logs.isNotEmpty) pages.add(page.logs.reversed.toList());
+        token = page.page.nextPageToken;
+        if (token.isNotEmpty && !seen.add(token)) {
+          throw ClientCallFailure.protocol();
+        }
+      } while (token.isNotEmpty);
+      if (_serviceScroll.hasClients) _serviceScroll.jumpTo(0);
+      setState(() {
+        _serviceLogs.clear();
+        if (pages.isNotEmpty) _serviceLogs.addAll(pages.removeLast());
+        _olderPages
+          ..clear()
+          ..addAll(pages);
       });
     } on ClientCallFailure catch (failure) {
       widget.diagnostics.failure("logs.listRecent", failure);
@@ -109,7 +130,8 @@ class _LogsScreenState extends State<LogsScreen> {
               )
             : ListView.separated(
                 key: const PageStorageKey('service-logs'),
-                itemCount: _serviceLogs.length + (_nextPage.isEmpty ? 0 : 1),
+                controller: _serviceScroll,
+                itemCount: _serviceLogs.length + (_olderPages.isEmpty ? 0 : 1),
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
                   if (index == _serviceLogs.length) {
@@ -117,7 +139,11 @@ class _LogsScreenState extends State<LogsScreen> {
                       child: TextButton(
                         onPressed: _loading || _error != null
                             ? null
-                            : () => _loadServiceLogs(pageToken: _nextPage),
+                            : () => setState(
+                                () => _serviceLogs.addAll(
+                                  _olderPages.removeLast(),
+                                ),
+                              ),
                         child: const Text('Показать ещё'),
                       ),
                     );
