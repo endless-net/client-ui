@@ -150,7 +150,7 @@ final class InstalledLogsClient extends InstalledClient
           message: !first
               ? '{"time":"2026-11-22T00:00:00Z","level":"INFO",'
                     '"msg":"client.request","operation":"server_key",'
-                    '"outcome":"success","code":"2xx","trace_id":"fixture-trace"}'
+                    '"http_status":200,"elapsed_ms":18,"outcome":"success","code":"2xx","trace_id":"fixture-trace"}'
               : 'Попытка подключения запущена',
           timestamp: Timestamp.fromDateTime(
             DateTime.utc(2026, 11, 22, first ? 0 : 1),
@@ -615,14 +615,17 @@ void main() {
     final logsButton = find.text('Журналы');
     await tester.tap(logsButton);
     await tester.pumpAndSettle();
-    expect(find.text('server_key'), findsOneWidget);
-    expect(find.textContaining('INFO · success · 2xx'), findsOneWidget);
+    expect(find.text('Получение ключа сервера'), findsOneWidget);
+    expect(
+      find.textContaining('HTTP 200 · INFO · Успешно · 2xx · 18 мс'),
+      findsOneWidget,
+    );
     expect(find.text('trace_id: fixture-trace'), findsNothing);
-    await tester.tap(find.text('server_key'));
+    await tester.tap(find.text('Получение ключа сервера'));
     await tester.pumpAndSettle();
     expect(find.text('msg: client.request'), findsOneWidget);
     expect(find.text('trace_id: fixture-trace'), findsOneWidget);
-    await tester.tap(find.text('server_key'));
+    await tester.tap(find.text('Получение ключа сервера'));
     await tester.pumpAndSettle();
     expect(client.requests.first.profile.profileId, platform.profile.id);
     expect(client.requests.map((r) => r.page.pageToken), ['', 'second-page']);
@@ -630,10 +633,10 @@ void main() {
 
     await tester.tap(find.text('Показать ещё'));
     await tester.pumpAndSettle();
-    expect(find.text('server_key'), findsOneWidget);
+    expect(find.text('Получение ключа сервера'), findsOneWidget);
     expect(find.text('Попытка подключения запущена'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('server_key')).dy,
+      tester.getTopLeft(find.text('Получение ключа сервера')).dy,
       lessThan(tester.getTopLeft(find.text('Попытка подключения запущена')).dy),
     );
     expect(find.text('Показать ещё'), findsNothing);

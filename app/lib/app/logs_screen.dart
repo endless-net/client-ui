@@ -5,14 +5,18 @@ import 'package:flutter/material.dart';
 
 import '../client/call_failure.dart';
 import '../mcp/protocol.dart';
+import '../connectivity/controller.dart';
+import '../connectivity/panel.dart';
 
 class LogsScreen extends StatefulWidget {
   const LogsScreen({
     super.key,
     required this.diagnostics,
+    this.connectivity,
     required this.readServiceLogs,
   });
 
+  final ConnectivityController? connectivity;
   final UiDiagnostics diagnostics;
   final Future<api.ListRecentLogsResponse?> Function(String pageToken)
   readServiceLogs;
@@ -111,6 +115,27 @@ class _LogsScreenState extends State<LogsScreen> {
 
   Widget _serviceTab() => Column(
     children: [
+      if (widget.connectivity case final controller?)
+        ListenableBuilder(
+          listenable: controller,
+          builder: (_, _) => Column(
+            children: [
+              if (controller.fresh)
+                for (final failure
+                    in controller.snapshot?.failures ?? <api.Failure>[])
+                  ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('Текущее состояние подключения'),
+                    subtitle: SelectableText(
+                      ConnectivityPanel.failureDescription(
+                        failure,
+                        retryScheduled: controller.retryScheduled,
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
       _refreshBar(_loading ? null : () => _loadServiceLogs()),
       if (_loading) const LinearProgressIndicator(),
       if (_error case final error?)
@@ -183,9 +208,11 @@ class _LogsScreenState extends State<LogsScreen> {
                       entry['sequence'],
                     )),
                     title: message,
-                    summary: _formatTime(
-                      DateTime.parse(entry['time'] as String),
-                    ),
+                    summary: [
+                      _formatTime(DateTime.parse(entry['time'] as String)),
+                      if (state case {'failures': final List failures})
+                        ...failures.whereType<String>(),
+                    ].join(' · '),
                     details: state is Json ? state : const {},
                   );
                 },
@@ -225,11 +252,51 @@ class _LogsScreenState extends State<LogsScreen> {
       );
     }
 
-    final title = fields['operation'] ?? fields['msg'] ?? 'Событие службы';
+    final operation = fields['operation'] ?? fields['msg'];
+    final title = switch (operation) {
+      'server_key' => 'Получение ключа сервера',
+      'get_native_login' => 'Проверка состояния входа',
+      'GetSession' => 'Чтение локального сеанса',
+      'client.session_login.job' => 'Фоновая проверка входа',
+      'begin_device_login' => 'Начало входа устройства',
+      'complete_device_login' => 'Подтверждение входа устройства',
+      'watch_maps' => 'Получение сетевой карты',
+      'map_stream_ended' => 'Поток сетевых карт завершён',
+      _ => fields['procedure'] ?? operation ?? 'Событие службы',
+    };
     final summary = [
       time,
-      for (final field in ['level', 'outcome', 'code'])
+      if (fields['msg'] == 'client.http.request_started' ||
+          fields['msg'] == 'client.endpoint.request_started')
+        'Запрос начат',
+      if (fields['msg'] == 'client.http.response_received') 'Получен ответ',
+      if (fields['msg'] == 'client.rpc.response_decoded') 'Результат RPC',
+      if (fields['response_state'] case final String state) state,
+      if (fields['rpc'] case final String rpc) rpc,
+      if (fields['http_status'] case final int status) 'HTTP $status',
+      if (fields['error_code'] == 'access_denied')
+        'Доступ к подключению запрещён',
+      if (fields['level'] case final String level) level,
+      if (fields['outcome'] case final String outcome)
+        switch (outcome) {
+          'success' => 'Успешно',
+          'failure' => 'Ошибка',
+          'denied' => 'Доступ запрещён',
+          'rescheduled' => 'Назначена повторная проверка',
+          'deadline' => 'Истекло время ожидания',
+          'cancelled' => 'Отменено',
+          _ => outcome,
+        },
+      for (final field in [
+        'code',
+        'error_code',
+        'rpc_code',
+        'server_message',
+        'device_login_step',
+        'map_step',
+      ])
         if (fields[field] case final String value when value.isNotEmpty) value,
+      if (fields['elapsed_ms'] case final int elapsed) '$elapsed мс',
     ].join(' · ');
     return _entry(
       key: PageStorageKey((
@@ -242,13 +309,7 @@ class _LogsScreenState extends State<LogsScreen> {
       summary: summary,
       details: {
         for (final field in fields.entries)
-          if (!const {
-                'time',
-                'level',
-                'operation',
-                'outcome',
-                'code',
-              }.contains(field.key) &&
+          if (!const {'time', 'level', 'outcome', 'code'}.contains(field.key) &&
               (field.key != 'msg' || field.value != title))
             field.key: field.value,
       },

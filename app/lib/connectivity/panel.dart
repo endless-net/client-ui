@@ -141,7 +141,10 @@ class ConnectivityPanel extends StatelessWidget {
     };
   }
 
-  String _reason(api.Failure f) {
+  static String failureDescription(
+    api.Failure f, {
+    required bool retryScheduled,
+  }) {
     final operation = switch (f.reasonKey) {
       'client.connection.signed_map_expired' => 'Срок приёма подписанной карты истёк. Для применения требуется свежая карта. (client.connection.signed_map_expired)',
       'client.connection.node_renewal_denied' => 'Сервер отклонил запрос на продление учётных данных устройства. (client.connection.node_renewal_denied)',
@@ -210,7 +213,7 @@ class ConnectivityPanel extends StatelessWidget {
       return 'Войдите снова, чтобы возобновить подключение. Регистрация устройства сохранена.';
     }
     if (f.reasonKey == 'client.connection.deadline') {
-      return controller.retryScheduled
+      return retryScheduled
           ? 'Время предыдущей попытки истекло.'
           : 'Время подключения или восстановления истекло. Проверьте связь с сервером управления и повторите попытку.';
     }
@@ -548,7 +551,12 @@ class ConnectivityPanel extends StatelessWidget {
                   child: const Text('Переподключиться к локальному клиенту'),
                 ),
               for (final failure in failures) ...[
-                Text(_reason(failure)),
+                Text(
+                  failureDescription(
+                    failure,
+                    retryScheduled: controller.retryScheduled,
+                  ),
+                ),
                 if (!simple) Text(_actor(failure.actionOwner)),
               ],
               if (c.supported &&

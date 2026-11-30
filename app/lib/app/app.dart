@@ -276,6 +276,14 @@ class _MainAppState extends State<MainApp> {
       'control': ?snapshot?.controlState.name,
       'phase': ?snapshot?.connectionPhase.name,
       'revision': ?snapshot?.metadata.revision.toStringUnsigned(),
+      if (snapshot != null && snapshot.failures.isNotEmpty)
+        'failures': [
+          for (final failure in snapshot.failures)
+            ConnectivityPanel.failureDescription(
+              failure,
+              retryScheduled: controller.retryScheduled,
+            ),
+        ],
       'directPaths': ?snapshot?.agent.directPathCount,
       'relayPaths': ?snapshot?.agent.relayPathCount,
     };
@@ -598,6 +606,7 @@ class _MainAppState extends State<MainApp> {
               builder: (_) => LogsScreen(
                 diagnostics: _diagnostics,
                 readServiceLogs: _readServiceLogs,
+                connectivity: _session?.connectivity,
               ),
             ),
           ),
