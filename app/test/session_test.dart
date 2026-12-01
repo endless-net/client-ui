@@ -147,13 +147,13 @@ final class InstalledLogsClient extends InstalledClient
     return api.ListRecentLogsResponse(
       logs: [
         api.LogEntry(
-          message: !first
+          message: first
               ? '{"time":"2026-11-22T00:00:00Z","level":"INFO",'
                     '"msg":"client.request","operation":"server_key",'
                     '"http_status":200,"elapsed_ms":18,"outcome":"success","code":"2xx","trace_id":"fixture-trace"}'
               : 'Попытка подключения запущена',
           timestamp: Timestamp.fromDateTime(
-            DateTime.utc(2026, 11, 22, first ? 0 : 1),
+            DateTime.utc(2026, 11, 22, first ? 1 : 0),
           ),
         ),
       ],
@@ -631,7 +631,7 @@ void main() {
     await tester.tap(find.text('Получение ключа сервера'));
     await tester.pumpAndSettle();
     expect(client.requests.first.profile.profileId, platform.profile.id);
-    expect(client.requests.map((r) => r.page.pageToken), ['', 'second-page']);
+    expect(client.requests.map((r) => r.page.pageToken), ['']);
     expect(find.text('Попытка подключения запущена'), findsNothing);
 
     await tester.tap(find.text('Показать ещё'));
