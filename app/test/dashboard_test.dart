@@ -235,6 +235,15 @@ void main() {
               timeout: const Duration(seconds: 1),
               status: api.Status(
                 metadata: client.metadata,
+                peerTransports: [
+                  api.PeerTransportStatus(
+                    peerId: 'three',
+                    selectedPath: api.PathKind.PATH_KIND_RELAY,
+                    searchState: api
+                        .TransportSearchState
+                        .TRANSPORT_SEARCH_STATE_SEARCHING,
+                  ),
+                ],
                 activeProfileId: 'active-profile',
                 agent: api.AgentStatus(
                   mapRevision: api.Status().mapRevision + 8,
@@ -261,6 +270,10 @@ void main() {
       expect(find.text('Станция'), findsOneWidget);
       expect(
         find.text('Не подтверждён'),
+        table ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Поиск Direct выполняется'),
         table ? findsOneWidget : findsNothing,
       );
       expect(find.text('17 мс'), table ? findsOneWidget : findsNothing);

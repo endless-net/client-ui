@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
+import '../connectivity/direct_search_label.dart';
 
 import 'overlay_ping.dart';
 
@@ -165,10 +166,10 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
 
   @override
   Widget build(BuildContext context) {
-    final paths = {
+    final transports = {
       if (widget.table)
         for (final transport in widget.status.peerTransports)
-          transport.peerId: transport.selectedPath,
+          transport.peerId: transport,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,40 +198,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               ],
               rows: [
                 for (final peer in _peers)
-                  DataRow(
-                    cells: [
-                      DataCell(
-                        Text(peer.hostname.isEmpty ? peer.id : peer.hostname),
-                      ),
-                      DataCell(
-                        Text(switch (paths[peer.id] ?? peer.selectedPath) {
-                          api.PathKind.PATH_KIND_DIRECT => 'Direct',
-                          api.PathKind.PATH_KIND_RELAY => 'Relay',
-                          _ => 'Не подтверждён',
-                        }),
-                      ),
-                      DataCell(
-                        Text(_ping(peer, paths[peer.id] ?? peer.selectedPath)),
-                      ),
-                      DataCell(
-                        Text(
-                          _uiPings[(
-                                peer.id,
-                                peer.overlayAddresses.firstOrNull,
-                              )] ??
-                              '—',
-                        ),
-                      ),
-                      DataCell(
-                        SelectableText(
-                          peer.overlayAddresses.isEmpty
-                              ? '—'
-                              : peer.overlayAddresses.join(', '),
-                        ),
-                      ),
-                      DataCell(SelectableText(_endpoints(peer))),
-                    ],
-                  ),
+                  _peerRow(context, peer, transports[peer.id]),
               ],
             ),
           )
@@ -261,6 +229,50 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             onPressed: () => _request(_nextPage),
             child: const Text('Показать ещё'),
           ),
+      ],
+    );
+  }
+
+  DataRow _peerRow(
+    BuildContext context,
+    api.Peer peer,
+    api.PeerTransportStatus? status,
+  ) {
+    final observation = status ?? (peer.hasTransport() ? peer.transport : null);
+    final path = observation?.selectedPath ?? peer.selectedPath;
+    return DataRow(
+      cells: [
+        DataCell(Text(peer.hostname.isEmpty ? peer.id : peer.hostname)),
+        DataCell(
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(switch (path) {
+                api.PathKind.PATH_KIND_DIRECT => 'Direct',
+                api.PathKind.PATH_KIND_RELAY => 'Relay',
+                _ => 'Не подтверждён',
+              }),
+              if (observation != null)
+                Text(
+                  directSearchLabel(observation),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+            ],
+          ),
+        ),
+        DataCell(Text(_ping(peer, path))),
+        DataCell(
+          Text(_uiPings[(peer.id, peer.overlayAddresses.firstOrNull)] ?? '—'),
+        ),
+        DataCell(
+          SelectableText(
+            peer.overlayAddresses.isEmpty
+                ? '—'
+                : peer.overlayAddresses.join(', '),
+          ),
+        ),
+        DataCell(SelectableText(_endpoints(peer))),
       ],
     );
   }

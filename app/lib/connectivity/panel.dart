@@ -5,6 +5,7 @@ import 'package:endlessnet_ui/endlessnet_ui.dart';
 import '../client/connectivity_client.dart';
 import '../dashboard/peer_list.dart';
 import 'controller.dart';
+import 'direct_search_label.dart';
 
 class ConnectivityPanel extends StatelessWidget {
   const ConnectivityPanel({
@@ -349,19 +350,6 @@ class ConnectivityPanel extends StatelessWidget {
       'amneziawg' => 'AmneziaWG',
       _ => 'неизвестен',
     };
-    final search = switch (peer.searchState) {
-      api.TransportSearchState.TRANSPORT_SEARCH_STATE_SEARCHING =>
-        'Поиск Direct выполняется',
-      api.TransportSearchState.TRANSPORT_SEARCH_STATE_BACKOFF =>
-        'Повторный поиск Direct запланирован',
-      api.TransportSearchState.TRANSPORT_SEARCH_STATE_UNSUPPORTED =>
-        'Для предложенного транспорта требуется обновление клиента',
-      api.TransportSearchState.TRANSPORT_SEARCH_STATE_EXHAUSTED =>
-        'Доступный Direct-вариант пока не найден',
-      api.TransportSearchState.TRANSPORT_SEARCH_STATE_IDLE =>
-        'Поиск Direct ожидает',
-      _ => 'Состояние поиска Direct неизвестно',
-    };
     // IDs/version strings are bounded labels, never interpreted configuration.
     String label(String value) =>
         RegExp(r'^[A-Za-z0-9._-]{1,128}$').hasMatch(value)
@@ -383,7 +371,11 @@ class ConnectivityPanel extends StatelessWidget {
           Text(
             'Профиль транспорта: ${label(peer.transportProfileId)}; ревизия: ${peer.transportProfileRevision.toStringUnsigned()}',
           ),
-          Text(fresh ? search : 'Состояние поиска Direct устарело'),
+          Text(
+            fresh
+                ? directSearchLabel(peer)
+                : 'Состояние поиска Direct устарело',
+          ),
         ],
       ],
     );
