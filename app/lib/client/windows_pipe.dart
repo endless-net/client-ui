@@ -89,6 +89,9 @@ Future<WindowsEnrollmentConnection> connectWindowsEnrollment({
     connector,
     options: const grpc.ChannelOptions(
       credentials: grpc.ChannelCredentials.insecure(),
+      // gRPC's 50-minute rotation assumes it can open another connection.
+      // This verified, single-use pipe is owned by the UI session instead.
+      connectionTimeout: Duration(microseconds: 0x7fffffffffffffff),
     ),
   );
   try {
