@@ -23,7 +23,7 @@ const flutterVersion = "3.47.7"
 const flutterRevision = "abaf9c523780a608bd46686fd5e53740a07077f8"
 const dartVersion = "3.13.5"
 
-var targets = []string{"linux-amd64", "windows-amd64", "darwin-amd64", "darwin-arm64"}
+var targets = []string{"linux-amd64", "windows-amd64", "darwin-amd64", "darwin-arm64", "android-universal"}
 var releaseTag = regexp.MustCompile("^v0[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$")
 var commitSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 var assetName = regexp.MustCompile("^[a-z0-9][a-z0-9-]*$")
@@ -82,6 +82,9 @@ type artifact struct {
 }
 
 func (a artifact) archive() string {
+	if a.Target.OS == "android" {
+		return a.Name + ".apk"
+	}
 	if a.Target.OS == "windows" {
 		return a.Name + ".zip"
 	}
@@ -182,15 +185,19 @@ func loadProfile(root string) (profile, error) {
 	seen, names := make(map[string]bool), make(map[string]bool)
 	for _, a := range p.Artifacts {
 		key := a.Target.key()
-		if !slices.Contains(targets, key) || seen[key] || a.Release != "runtime" || a.Kind != "flutter-desktop" ||
+		kind := "flutter-desktop"
+		if a.Target.OS == "android" {
+			kind = "flutter-android"
+		}
+		if !slices.Contains(targets, key) || seen[key] || a.Release != "runtime" || a.Kind != kind ||
 			a.Module != p.Modules[0].Path || !assetName.MatchString(a.Name) || names[a.Name] {
-			return p, errors.New("invalid or duplicate desktop artifact")
+			return p, errors.New("invalid or duplicate release artifact")
 		}
 		seen[key], names[a.Name] = true, true
 	}
 	if len(seen) != len(targets) || p.Installer.Name != "EndlessNet-{tag}-windows-amd64.msi" ||
 		!releaseTag.MatchString(p.Installer.ClientTag) || !commitSHA.MatchString(p.Installer.ClientCommit) {
-		return p, errors.New("profile requires four targets and an exact Client installer pin")
+		return p, errors.New("profile requires all release targets and an exact Client installer pin")
 	}
 	return p, nil
 }
@@ -202,7 +209,7 @@ func execute(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	root := flags.String("root", ".", "checkout root")
 	out := flags.String("out", ".artifacts", "output directory")
-	target := flags.String("target", "", "native desktop target")
+	target := flags.String("target", "", "release target")
 	design := flags.Bool("design", false, "run the separate component design suite")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err

@@ -142,7 +142,7 @@ func verifyArtifact(out, name, head, target string, pin *installer) (string, err
 		metadata.SHA != hash || metadata.Target != target || metadata.Dirty == nil || *metadata.Dirty {
 		return "", fmt.Errorf("artifact differs from checked source: %s", name)
 	}
-	if pin != nil && metadata.UpdatePublicKey != os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY") {
+	if target == "windows-installer" && metadata.UpdatePublicKey != os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY") {
 		return "", errors.New("installer update key differs from publication key")
 	}
 	if pin != nil && (metadata.ClientTag != pin.ClientTag || metadata.ClientCommit != pin.ClientCommit) {
@@ -187,7 +187,11 @@ func (r runner) publish(ctx context.Context, p profile, out string) error {
 	assets := make(map[string]string)
 	for _, a := range p.Artifacts {
 		name := a.archive()
-		hash, err := verifyArtifact(out, name, head, a.Target.key(), nil)
+		var artifactPin *installer
+		if a.Target.OS == "android" {
+			artifactPin = &pin
+		}
+		hash, err := verifyArtifact(out, name, head, a.Target.key(), artifactPin)
 		if err != nil {
 			return err
 		}

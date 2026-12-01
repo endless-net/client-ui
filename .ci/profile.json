@@ -1,12 +1,13 @@
 {
   "schema": 1,
   "component": "client-ui",
-  "installer": {"name": "EndlessNet-{tag}-windows-amd64.msi", "client_tag": "v0.24.12", "client_commit": "b99d74c759e031f1d7b64b65100f8897b7bd5b11"},
+  "installer": {"name": "EndlessNet-{tag}-windows-amd64.msi", "client_tag": "v0.24.13", "client_commit": "61cbd0b583998a0dc83ff0fc8e06d67810761afe"},
   "modules": [{"path": "app", "kind": "flutter", "unit": ["test/enrollment_controller_test.dart", "test/grpc_enrollment_client_test.dart", "test/enrollment_panel_test.dart", "test/correlation_journal_test.dart", "test/server_trust_controller_test.dart", "test/server_trust_panel_test.dart", "test/launch_config_test.dart", "test/session_test.dart", "test/connectivity_controller_test.dart", "test/connectivity_panel_test.dart", "test/revocation_test.dart", "test/updates_test.dart", "test/session_login_test.dart", "test/mcp_test.dart", "test/dashboard_test.dart"]}, {"path": ".", "kind": "go"}],
   "artifacts": [
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-windows-amd64", "module": "app", "target": {"os": "windows", "arch": "amd64"}},
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-linux-amd64", "module": "app", "target": {"os": "linux", "arch": "amd64"}},
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-darwin-amd64", "module": "app", "target": {"os": "darwin", "arch": "amd64"}},
-    {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-darwin-arm64", "module": "app", "target": {"os": "darwin", "arch": "arm64"}}
+    {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-darwin-arm64", "module": "app", "target": {"os": "darwin", "arch": "arm64"}},
+    {"release": "runtime", "kind": "flutter-android", "name": "endlessnet-android", "module": "app", "target": {"os": "android", "arch": "universal"}}
   ]
 }

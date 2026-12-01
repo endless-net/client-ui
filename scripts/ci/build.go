@@ -80,8 +80,10 @@ func (r runner) writeIdentity(ctx context.Context, file, target string, pin *ins
 		return err
 	}
 	if pin != nil {
-		value.UpdatePublicKey = os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY")
 		value.ClientTag, value.ClientCommit = pin.ClientTag, pin.ClientCommit
+	}
+	if target == "windows-installer" {
+		value.UpdatePublicKey = os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY")
 	} else {
 		value.Flutter, value.Dart = flutterVersion, dartVersion
 		checksum := value.SHA + "  " + value.Archive + "\n"
@@ -99,6 +101,9 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 			a = candidate
 			break
 		}
+	}
+	if a.Target.OS == "android" {
+		return r.buildAndroid(ctx, p.Installer, a, out)
 	}
 	if a.Name == "" || a.Target.OS != runtime.GOOS {
 		return errors.New("desktop target must build on its native OS")

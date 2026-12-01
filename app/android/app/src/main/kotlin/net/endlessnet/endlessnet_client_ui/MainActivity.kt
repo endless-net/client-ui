@@ -1,0 +1,196 @@
+package net.endlessnet.endlessnet_client_ui
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.InetAddresses
+import android.net.Uri
+import android.net.VpnService
+import android.os.IBinder
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+class MainActivity : FlutterActivity() {
+    private val lock = Any()
+    private var process: java.lang.Process? = null
+    private var starting = false
+    private var closed = false
+    private var mode: String? = null
+    private var connection: ServiceConnection? = null
+    @Volatile private var status = "IDLE"
+    @Volatile private var login: String? = null
+    @Volatile private var registered = false
+
+    override fun configureFlutterEngine(engine: FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "net.endlessnet/client").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "status" -> result.success(mapOf("state" to status, "registered" to registered, "loginReady" to (login != null)))
+                "enroll" -> { launch("enroll"); result.success(null) }
+                "connect" -> {
+                    val consent = VpnService.prepare(this)
+                    if (consent == null) launch("connect") else startActivityForResult(consent, 8201)
+                    result.success(null)
+                }
+                "disconnect" -> { processOrNull()?.destroy(); result.success(null) }
+                "login" -> {
+                    val url = login?.let(Uri::parse)
+                    if (url != null && url.scheme == "https" && url.host == "admin.endlessnet.ru" &&
+                        url.port == -1 && url.userInfo == null && url.path?.startsWith("/native-login/") == true) {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        // Existing installations can connect immediately. Enrollment is explicit.
+        registered = File(noBackupFilesDir, "enrollment/registered").isFile
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 8201 && resultCode == Activity.RESULT_OK) launch("connect")
+    }
+
+    private fun processOrNull(): java.lang.Process? = synchronized(lock) { process }
+
+    private fun launch(operation: String) {
+        synchronized(lock) {
+            if (closed || starting || process != null) return
+            starting = true
+            mode = operation
+            status = if (operation == "connect") "VPN_CONNECTING" else "ENROLLING"
+        }
+        Thread {
+            var child: java.lang.Process? = null
+            try {
+                val vault = EnrollmentStorage(applicationContext)
+                val directory = File(noBackupFilesDir, "enrollment")
+                val id = vault.installationId()
+                val key = vault.load() ?: run {
+                    check(!File(directory, "profile").exists())
+                    ByteArray(32).also { SecureRandom().nextBytes(it); vault.save(it) }
+                }
+                try {
+                    check(key.size == 32)
+                    val binary = File(applicationInfo.nativeLibraryDir, "libendlessnet.so")
+                    synchronized(lock) {
+                        check(!closed)
+                        child = ProcessBuilder(binary.path, directory.path, id, operation)
+                            .redirectError(File("/dev/null")).start()
+                        process = child
+                    }
+                    checkNotNull(child).outputStream.use { it.write(key) }
+                } finally {
+                    key.fill(0)
+                }
+                val owned = checkNotNull(child)
+                owned.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        when {
+                            line.startsWith("VPN_OPEN ") -> runOnUiThread {
+                                if (owned == processOrNull()) {
+                                    runCatching { bindTunnel(line.removePrefix("VPN_OPEN ")) }.onFailure { owned.destroy() }
+                                }
+                            }
+                            line.startsWith("ENROLLMENT_PHASE_REGISTERED ") -> {
+                                File(directory, "registered").writeText("registered")
+                                login = null
+                                registered = true
+                                status = "REGISTERED"
+                            }
+                            line.startsWith("ENROLLMENT_PHASE_AWAITING_LOGIN ") -> {
+                                login = line.substringAfter(' ').substringBefore(' ')
+                                status = "AWAITING_LOGIN"
+                            }
+                            line.startsWith("VPN_REGISTRATION_REQUIRED") -> {
+                                File(directory, "registered").delete()
+                                registered = false
+                                status = "IDLE"
+                            }
+                            line == "VPN_INTERFACE_READY" -> status = "VPN_INTERFACE_READY"
+                            line.startsWith("ERROR") -> status = "ERROR"
+                        }
+                    }
+                }
+                val code = owned.waitFor()
+                if (code != 0 && code != 143) status = "ERROR"
+            } catch (_: Exception) {
+                status = "ERROR"
+            } finally {
+                child?.let { owned ->
+                    if (owned.isAlive) {
+                        owned.destroy()
+                        if (!owned.waitFor(3, TimeUnit.SECONDS)) owned.destroyForcibly()
+                    }
+                }
+                runOnUiThread {
+                    connection?.let { unbindService(it) }
+                    connection = null
+                    synchronized(lock) {
+                        if (mode == "connect" && status != "ERROR") status = if (registered) "REGISTERED" else "IDLE"
+                        process = null
+                        starting = false
+                        mode = null
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun bindTunnel(payload: String) {
+        val previous = connection
+        val record = JSONObject(payload)
+        val socket = File(record.getString("Path")).canonicalFile
+        check(socket.parentFile == File(noBackupFilesDir, "enrollment").canonicalFile)
+        val routes = record.getJSONObject("Routes")
+        fun prefix(value: String): TunnelPrefix {
+            val parts = value.split('/')
+            require(parts.size == 2 && parts[1] == "32")
+            return TunnelPrefix(InetAddresses.parseNumericAddress(parts[0]), 32)
+        }
+        val peers = routes.getJSONArray("Peers")
+        val config = VerifiedTunnelConfiguration(
+            listOf(prefix(routes.getString("Local"))),
+            List(peers.length()) { index -> prefix(peers.getString(index)) },
+            routes.getInt("MTU"),
+        )
+        val intent = Intent(this, EndlessNetVpnService::class.java).setAction("net.endlessnet.VPN_OWNER")
+        val owner = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                Thread {
+                    val result = runCatching { (binder as EndlessNetVpnService.TunnelBinder).start(config, socket) }
+                    runOnUiThread {
+                        if (connection === this) {
+                            if (result.isFailure) processOrNull()?.destroy()
+                            unbindService(this)
+                            connection = null
+                        }
+                    }
+                }.start()
+            }
+            override fun onServiceDisconnected(name: ComponentName) { if (connection === this) processOrNull()?.destroy() }
+        }
+        check(bindService(intent, owner, Context.BIND_AUTO_CREATE))
+        connection = owner
+        previous?.let { unbindService(it) }
+    }
+
+    override fun onDestroy() {
+        synchronized(lock) {
+            closed = true
+            process?.destroy()
+        }
+        connection?.let { unbindService(it) }
+        connection = null
+        super.onDestroy()
+    }
+}
