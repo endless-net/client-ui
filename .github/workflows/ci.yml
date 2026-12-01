@@ -84,12 +84,23 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/tests/check-windows-update-proof.ps1
-      - name: Set up Android toolchain
+      - name: Set up Java for Android SDK
+        if: matrix.target == 'android-universal'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android toolchain
+        if: matrix.target == 'android-universal'
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '15859902'
+          log-accepted-android-sdk-licenses: 'false'
+          packages: 'platforms;android-36 build-tools;36.1.0 ndk;28.2.13676358'
+      - name: Select APK verification tools
         if: matrix.target == 'android-universal'
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'ndk;28.2.13676358'
           echo "$ANDROID_HOME/build-tools/36.1.0" >> "$GITHUB_PATH"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
       - name: Materialize Android release signing key
         if: matrix.target == 'android-universal' && startsWith(github.ref, 'refs/tags/v0.')
         shell: bash
@@ -98,7 +109,7 @@ jobs:
         run: |
           test -n "$ANDROID_KEYSTORE_B64"
           umask 077
-          key="$RUNNER_TEMP/endlessnet-release.jks"
+          key="$RUNNER_TEMP/endlessnet-release.p12"
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$key"
           echo "ENDLESSNET_ANDROID_KEYSTORE=$key" >> "$GITHUB_ENV"
       - name: Build release target
