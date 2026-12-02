@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/client/call_failure.dart';
 import 'package:endlessnet_client_ui/client/dashboard_client.dart';
 import 'package:endlessnet_client_ui/client/connectivity_client.dart';
 
+import 'package:endlessnet_client_ui/connectivity/direct_search_label.dart';
+import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart';
 import 'package:endlessnet_client_ui/dashboard/board.dart';
 import 'package:endlessnet_client_ui/dashboard/home.dart';
 import 'package:endlessnet_client_ui/dashboard/peer_list.dart';
@@ -179,6 +183,36 @@ class _NetworkPeers implements PeerClient {
 }
 
 void main() {
+  testWidgets('Direct countdown follows each peer deadline independently', (
+    tester,
+  ) async {
+    final now = clock.now();
+    api.PeerTransportStatus waiting(int seconds) => api.PeerTransportStatus(
+      searchState: api.TransportSearchState.TRANSPORT_SEARCH_STATE_BACKOFF,
+      nextSearchAt: Timestamp.fromDateTime(now.add(Duration(seconds: seconds))),
+    );
+    final first = waiting(300);
+    final second = waiting(1);
+    Future<void> render() => tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [directSearchLabel(first)!, directSearchLabel(second)!],
+        ),
+      ),
+    );
+    await render();
+    expect(find.text('Повтор Direct через 5:00'), findsOneWidget);
+    expect(find.text('Повтор Direct через 0:01'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Повтор Direct через 4:59'), findsOneWidget);
+    expect(find.text('Ожидаем начала попытки Direct'), findsOneWidget);
+    first.searchState =
+        api.TransportSearchState.TRANSPORT_SEARCH_STATE_SEARCHING;
+    await render();
+    expect(find.text('Поиск Direct выполняется'), findsOneWidget);
+    expect(find.textContaining('Повтор Direct через'), findsNothing);
+  });
+
   test(
     'ICMP replies distinguish RTT from unreachable and timeout messages',
     () {
@@ -237,6 +271,12 @@ void main() {
                 metadata: client.metadata,
                 peerTransports: [
                   api.PeerTransportStatus(
+                    peerId: 'one',
+                    selectedPath: api.PathKind.PATH_KIND_DIRECT,
+                    searchState:
+                        api.TransportSearchState.TRANSPORT_SEARCH_STATE_IDLE,
+                  ),
+                  api.PeerTransportStatus(
                     peerId: 'three',
                     selectedPath: api.PathKind.PATH_KIND_RELAY,
                     searchState: api
@@ -259,6 +299,7 @@ void main() {
       expect(find.text('31 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('42 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('Direct'), table ? findsOneWidget : findsNothing);
+      expect(find.textContaining('Поиск Direct'), findsNothing);
       expect(
         find.text('192.0.2.21:62720\n198.51.100.21:1536'),
         table ? findsOneWidget : findsNothing,

@@ -345,6 +345,9 @@ class ConnectivityPanel extends StatelessWidget {
       api.PathKind.PATH_KIND_RELAY => 'Relay',
       _ => null,
     };
+    final searchLabel = fresh
+        ? directSearchLabel(peer)
+        : const Text('Состояние поиска Direct устарело');
     final engine = switch (peer.engine) {
       'wireguard' => 'WireGuard',
       'amneziawg' => 'AmneziaWG',
@@ -371,11 +374,7 @@ class ConnectivityPanel extends StatelessWidget {
           Text(
             'Профиль транспорта: ${label(peer.transportProfileId)}; ревизия: ${peer.transportProfileRevision.toStringUnsigned()}',
           ),
-          Text(
-            fresh
-                ? directSearchLabel(peer)
-                : 'Состояние поиска Direct устарело',
-          ),
+          ?searchLabel,
         ],
       ],
     );

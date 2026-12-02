@@ -240,6 +240,12 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   ) {
     final observation = status ?? (peer.hasTransport() ? peer.transport : null);
     final path = observation?.selectedPath ?? peer.selectedPath;
+    final searchLabel = observation == null
+        ? null
+        : directSearchLabel(
+            observation,
+            style: Theme.of(context).textTheme.bodySmall,
+          );
     return DataRow(
       cells: [
         DataCell(Text(peer.hostname.isEmpty ? peer.id : peer.hostname)),
@@ -253,11 +259,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 api.PathKind.PATH_KIND_RELAY => 'Relay',
                 _ => 'Не подтверждён',
               }),
-              if (observation != null)
-                Text(
-                  directSearchLabel(observation),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              ?searchLabel,
             ],
           ),
         ),
