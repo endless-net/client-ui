@@ -53,8 +53,8 @@ packages:
     dependency: "direct main"
     description:
       path: "api/dart"
-      ref: b1ef5d85a70c2ab8b22dc225d7b5685b46102101
-      resolved-ref: b1ef5d85a70c2ab8b22dc225d7b5685b46102101
+      ref: "0b23c05d6bd30a780efde847cd67547d9e509a7a"
+      resolved-ref: "0b23c05d6bd30a780efde847cd67547d9e509a7a"
       url: "https://github.com/endless-net/client.git"
     source: git
     version: "0.0.0"
