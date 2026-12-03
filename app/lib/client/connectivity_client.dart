@@ -14,6 +14,21 @@ abstract interface class DiagnosticsClient {
   Future<api.Diagnostics> diagnostics(String profileId, Duration timeout);
 }
 
+abstract interface class SettingsClient {
+  Future<api.ListManagedSettingsResponse> listSettings(
+    api.ListManagedSettingsRequest request,
+    Duration timeout,
+  );
+  Future<void> setPreferences(
+    api.SetPreferencesRequest request,
+    Duration timeout,
+  );
+  Future<void> resetPreferences(
+    api.ResetPreferencesRequest request,
+    Duration timeout,
+  );
+}
+
 abstract interface class PeerClient {
   Future<api.ListPeersResponse> listPeers(
     api.ListPeersRequest request,

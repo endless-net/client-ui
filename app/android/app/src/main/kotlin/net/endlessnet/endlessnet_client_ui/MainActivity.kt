@@ -19,6 +19,7 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private val lock = Any()
+    private val settings by lazy { ManagedSettingsBridge() }
     private var process: java.lang.Process? = null
     private var starting = false
     private var closed = false
@@ -32,6 +33,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "net.endlessnet/client").setMethodCallHandler { call, result ->
             when (call.method) {
+                "settingsRpc" -> settings.call(call.argument<String>("method"), call.argument<ByteArray>("data"), result) { launch("settings") }
+                "settingsClose" -> {
+                    synchronized(lock) { if (mode == "settings") process?.destroy() }
+                    result.success(null)
+                }
                 "status" -> result.success(mapOf("state" to status, "registered" to registered, "loginReady" to (login != null)))
                 "enroll" -> { launch("enroll"); result.success(null) }
                 "connect" -> {
@@ -67,7 +73,7 @@ class MainActivity : FlutterActivity() {
             if (closed || starting || process != null) return
             starting = true
             mode = operation
-            status = if (operation == "connect") "VPN_CONNECTING" else "ENROLLING"
+            if (operation != "settings") status = if (operation == "connect") "VPN_CONNECTING" else "ENROLLING"
         }
         Thread {
             var child: java.lang.Process? = null
@@ -88,7 +94,10 @@ class MainActivity : FlutterActivity() {
                             .redirectError(File("/dev/null")).start()
                         process = child
                     }
-                    checkNotNull(child).outputStream.use { it.write(key) }
+                    val owned = checkNotNull(child)
+                    owned.outputStream.write(key)
+                    owned.outputStream.flush()
+                    runOnUiThread { if (!closed && processOrNull() === owned) settings.attached(owned) }
                 } finally {
                     key.fill(0)
                 }
@@ -96,6 +105,8 @@ class MainActivity : FlutterActivity() {
                 owned.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
                         when {
+                            line.startsWith("SETTINGS_RESULT ") || line.startsWith("SETTINGS_ERROR ") ->
+                                runOnUiThread { settings.reply(owned, line) }
                             line.startsWith("VPN_OPEN ") -> runOnUiThread {
                                 if (owned == processOrNull()) {
                                     runCatching { bindTunnel(line.removePrefix("VPN_OPEN ")) }.onFailure { owned.destroy() }
@@ -133,6 +144,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 runOnUiThread {
+                    settings.detached(child)
                     connection?.let { unbindService(it) }
                     connection = null
                     synchronized(lock) {
@@ -191,6 +203,7 @@ class MainActivity : FlutterActivity() {
         }
         connection?.let { unbindService(it) }
         connection = null
+        settings.close()
         super.onDestroy()
     }
 }

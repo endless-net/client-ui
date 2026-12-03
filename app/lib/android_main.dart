@@ -2,6 +2,58 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:endlessnet_client_api/client_api.dart' as api;
+
+import 'app/managed_settings_screen.dart';
+import 'client/connectivity_client.dart';
+
+class _AndroidSettings implements SettingsClient {
+  const _AndroidSettings(this.channel);
+  final MethodChannel channel;
+  Future<Uint8List> _rpc(
+    String method,
+    List<int> bytes,
+    Duration timeout,
+  ) async {
+    final result = await channel
+        .invokeMethod<Uint8List>('settingsRpc', {
+          'method': method,
+          'data': Uint8List.fromList(bytes),
+        })
+        .timeout(timeout);
+    if (result == null) throw StateError('unconfirmed');
+    return result;
+  }
+
+  @override
+  Future<api.ListManagedSettingsResponse> listSettings(
+    api.ListManagedSettingsRequest r,
+    Duration timeout,
+  ) async => api.ListManagedSettingsResponse.fromBuffer(
+    await _rpc('list', r.writeToBuffer(), timeout),
+  );
+  @override
+  Future<void> setPreferences(
+    api.SetPreferencesRequest r,
+    Duration timeout,
+  ) async {
+    final result = api.SetPreferencesResponse.fromBuffer(
+      await _rpc('set', r.writeToBuffer(), timeout),
+    );
+    if (!result.hasChange()) throw StateError('unconfirmed');
+  }
+
+  @override
+  Future<void> resetPreferences(
+    api.ResetPreferencesRequest r,
+    Duration timeout,
+  ) async {
+    final result = api.ResetPreferencesResponse.fromBuffer(
+      await _rpc('reset', r.writeToBuffer(), timeout),
+    );
+    if (!result.hasChange()) throw StateError('unconfirmed');
+  }
+}
 
 class AndroidClient extends StatefulWidget {
   const AndroidClient({super.key});
@@ -75,6 +127,24 @@ class _AndroidClientState extends State<AndroidClient> {
         padding: const EdgeInsets.all(24),
         children: [
           Text(label, style: Theme.of(context).textTheme.titleLarge),
+          if (registered)
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Управляемые настройки'),
+              onTap: () async {
+                await Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const ManagedSettingsScreen(
+                      client: _AndroidSettings(channel),
+                      profileId: '',
+                      instanceId: null,
+                      timeout: Duration(seconds: 15),
+                    ),
+                  ),
+                );
+                await channel.invokeMethod<void>('settingsClose');
+              },
+            ),
           const SizedBox(height: 16),
           if (loginReady)
             FilledButton(

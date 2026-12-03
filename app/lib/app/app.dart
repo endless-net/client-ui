@@ -25,6 +25,7 @@ import '../mcp/recovery_log.dart';
 import '../mcp/windows_mcp.dart';
 import 'launch_config.dart';
 import 'logs_screen.dart';
+import 'managed_settings_screen.dart';
 import 'session.dart';
 
 class MainApp extends StatefulWidget {
@@ -586,6 +587,32 @@ class _MainAppState extends State<MainApp> {
     builder: (context) => ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
+        ListTile(
+          leading: const Icon(Icons.admin_panel_settings_outlined),
+          title: const Text('Управляемые настройки'),
+          enabled:
+              _session?.settingsClient != null &&
+              (_session?.settingsProfileId.isNotEmpty ?? false),
+          onTap: () {
+            final session = _session;
+            final client = session?.settingsClient;
+            if (session == null ||
+                client == null ||
+                session.settingsProfileId.isEmpty) {
+              return;
+            }
+            Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => ManagedSettingsScreen(
+                  client: client,
+                  profileId: session.settingsProfileId,
+                  instanceId: session.config.pipe.instanceId,
+                  timeout: session.config.rpcTimeout,
+                ),
+              ),
+            );
+          },
+        ),
         Text('Обновления', style: Theme.of(context).textTheme.titleMedium),
         if (_updates case final updates?)
           UpdatePanel(controller: updates)

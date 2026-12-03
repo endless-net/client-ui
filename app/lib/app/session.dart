@@ -120,7 +120,14 @@ final class UiSession {
   final RevocationController? revocation;
   final SessionLoginController? sessionLogin;
   ServerBoardController? dashboard;
+  String settingsProfileId = '';
+  SettingsClient? get settingsClient {
+    final client = _connection.client;
+    return client is SettingsClient ? client as SettingsClient : null;
+  }
+
   void _bindBoard(api.Profile profile) {
+    settingsProfileId = profile.id;
     dashboard?.dispose();
     final client = _connection.client;
     dashboard = client is DashboardClient && profile.id.isNotEmpty

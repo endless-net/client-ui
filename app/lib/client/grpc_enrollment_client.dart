@@ -18,6 +18,7 @@ final class GrpcEnrollmentClient
         FileTransferClient,
         SharedFolderClient,
         ConnectivityClient,
+        SettingsClient,
         PeerClient,
         ResourceClient,
         DiagnosticsClient,
@@ -226,6 +227,50 @@ final class GrpcEnrollmentClient
       'cancelFileTransfer',
       request.operationId,
     );
+  }
+
+  @override
+  Future<api.ListManagedSettingsResponse> listSettings(
+    api.ListManagedSettingsRequest request,
+    Duration timeout,
+  ) async {
+    final result = await _invoke(
+      'listManagedSettings',
+      () => _client.listManagedSettings(request, options: _options(timeout)),
+    );
+    if (!result.hasObservation() ||
+        !result.hasMetadata() ||
+        result.metadata.instanceId.isEmpty ||
+        result.metadata.revision.isZero) {
+      throw ClientCallFailure.protocol('listManagedSettings');
+    }
+    return result;
+  }
+
+  @override
+  Future<void> setPreferences(
+    api.SetPreferencesRequest request,
+    Duration timeout,
+  ) async {
+    final result = await _invoke(
+      'setPreferences',
+      () => _client.setPreferences(request, options: _options(timeout)),
+    );
+    if (!result.hasChange()) throw ClientCallFailure.protocol('setPreferences');
+  }
+
+  @override
+  Future<void> resetPreferences(
+    api.ResetPreferencesRequest request,
+    Duration timeout,
+  ) async {
+    final result = await _invoke(
+      'resetPreferences',
+      () => _client.resetPreferences(request, options: _options(timeout)),
+    );
+    if (!result.hasChange()) {
+      throw ClientCallFailure.protocol('resetPreferences');
+    }
   }
 
   @override
