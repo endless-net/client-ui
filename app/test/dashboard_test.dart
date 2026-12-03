@@ -129,6 +129,7 @@ class _SharedBoards implements DashboardClient {
 }
 
 class _NetworkPeers implements PeerClient {
+  Completer<api.ListPeersResponse>? delayed;
   final calls = <String>[];
   final metadata = api.SnapshotMetadata(instanceId: 'client-instance');
 
@@ -140,6 +141,11 @@ class _NetworkPeers implements PeerClient {
     expect(request.profile.profileId, 'active-profile');
     final token = request.page.pageToken;
     calls.add(token);
+    final pending = delayed;
+    if (pending != null) {
+      delayed = null;
+      return pending.future;
+    }
     return api.ListPeersResponse(
       snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
       mapRevision: api.Status().mapRevision + 8,
@@ -183,6 +189,187 @@ class _NetworkPeers implements PeerClient {
 }
 
 void main() {
+  testWidgets('a late peer page cannot restore an older attempt', (
+    tester,
+  ) async {
+    final client = _NetworkPeers();
+    final now = clock.now();
+    final current = api.PeerTransportStatus(
+      peerId: 'one',
+      selectedPath: api.PathKind.PATH_KIND_RELAY,
+      searchState: api.TransportSearchState.TRANSPORT_SEARCH_STATE_SEARCHING,
+      directAttempt: api.DirectAttemptObservation(
+        attemptId: 'old',
+        receivedProbePort: 64012,
+        expiresAt: Timestamp.fromDateTime(now.add(const Duration(seconds: 15))),
+      ),
+    );
+    Future<void> render(int revision, api.PeerTransportStatus? peer) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              table: true,
+              client: client,
+              probePing: (_) async => null,
+              timeout: const Duration(seconds: 1),
+              status: api.Status(
+                metadata: api.SnapshotMetadata(
+                  instanceId: 'client-instance',
+                  generatedAt: Timestamp.fromDateTime(
+                    now.add(Duration(milliseconds: revision)),
+                  ),
+                ),
+                activeProfileId: 'active-profile',
+                agent: api.AgentStatus(
+                  mapRevision: api.Status().mapRevision + 8,
+                ),
+                peerTransports: [?peer],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await render(1, current);
+    await tester.tap(find.byTooltip('Раскрыть диагностику Direct — Ноутбук'));
+    await tester.pump();
+    expect(find.textContaining('64012'), findsOneWidget);
+    final late = Completer<api.ListPeersResponse>();
+    client.delayed = late;
+    await render(2, current);
+    await render(3, null);
+    expect(find.textContaining('64012'), findsNothing);
+    late.complete(
+      api.ListPeersResponse(
+        snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
+        mapRevision: api.Status().mapRevision + 8,
+        peers: [
+          api.Peer(id: 'one', hostname: 'Старая строка', transport: current),
+        ],
+        page: api.PageResponse(metadata: client.metadata),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Старая строка'), findsNothing);
+    expect(find.textContaining('64012'), findsNothing);
+    expect(
+      find.byTooltip('Свернуть диагностику Direct — Ноутбук'),
+      findsOneWidget,
+    );
+    expect(client.calls, ['', '', '']);
+  });
+
+  testWidgets('expanded peer uses only the current Direct attempt and route', (
+    tester,
+  ) async {
+    final client = _NetworkPeers();
+    final now = clock.now();
+    api.DirectAttemptObservation trial(String id, int port, int seconds) =>
+        api.DirectAttemptObservation(
+          attemptId: id,
+          receivedProbePort: port,
+          expiresAt: Timestamp.fromDateTime(
+            now.add(Duration(seconds: seconds)),
+          ),
+        );
+    final first = api.PeerTransportStatus(
+      peerId: 'one',
+      selectedPath: api.PathKind.PATH_KIND_RELAY,
+      searchState: api.TransportSearchState.TRANSPORT_SEARCH_STATE_SEARCHING,
+      directAttempt: trial('first', 64012, 15)
+        ..confirmedReplyPort = 64012
+        ..encryptedExchange =
+            api.DirectExchangeState.DIRECT_EXCHANGE_STATE_AWAITING_REPLY,
+    );
+    final second = api.PeerTransportStatus(
+      peerId: 'two',
+      selectedPath: api.PathKind.PATH_KIND_DIRECT,
+      searchState: api.TransportSearchState.TRANSPORT_SEARCH_STATE_SEARCHING,
+      directAttempt: trial('second', 51000, 10),
+    );
+    Future<void> render(List<api.PeerTransportStatus> transports) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              table: true,
+              client: client,
+              probePing: (_) async => '31 мс',
+              timeout: const Duration(seconds: 1),
+              status: api.Status(
+                metadata: client.metadata,
+                activeProfileId: 'active-profile',
+                agent: api.AgentStatus(
+                  mapRevision: api.Status().mapRevision + 8,
+                ),
+                peerTransports: transports,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await render([first, second]);
+    expect(find.textContaining('64012'), findsNothing);
+    await tester.tap(find.byTooltip('Раскрыть диагностику Direct — Ноутбук'));
+    await tester.pump();
+    expect(
+      find.textContaining('Получена UDP-проба с порта 64012'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Подтверждён встречный ответ с порта 64012'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Ожидается подтверждение шифрованного обмена'),
+      findsOneWidget,
+    );
+    expect(find.text('Relay'), findsOneWidget);
+    expect(find.text('31 мс'), findsOneWidget);
+    expect(find.text('42 мс'), findsNothing);
+    await tester.tap(find.text('Показать ещё'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('51000'), findsNothing);
+    await tester.tap(find.byTooltip('Раскрыть диагностику Direct — Станция'));
+    await tester.pump();
+    expect(find.textContaining('51000'), findsOneWidget);
+    final next = api.PeerTransportStatus.fromBuffer(first.writeToBuffer())
+      ..directAttempt = trial('replacement', 62000, 2)
+      ..selectedPath = api.PathKind.PATH_KIND_DIRECT;
+    await render([next, second]);
+    expect(find.textContaining('64012'), findsNothing);
+    expect(find.textContaining('62000'), findsOneWidget);
+    expect(find.textContaining('встречный ответ'), findsNothing);
+    expect(find.textContaining('шифрованного обмена'), findsNothing);
+    expect(find.text('42 мс'), findsOneWidget);
+    final confirmed = api.PeerTransportStatus.fromBuffer(next.writeToBuffer());
+    confirmed.directAttempt.encryptedExchange =
+        api.DirectExchangeState.DIRECT_EXCHANGE_STATE_CONFIRMED;
+    await render([confirmed, second]);
+    expect(
+      find.textContaining('Шифрованный обмен подтверждён'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.textContaining('62000'), findsNothing);
+    expect(find.textContaining('Шифрованный обмен подтверждён'), findsNothing);
+    expect(find.textContaining('51000'), findsOneWidget);
+    await render([confirmed]);
+    expect(find.textContaining('51000'), findsNothing);
+    await tester.tap(find.byTooltip('Свернуть диагностику Direct — Станция'));
+    await tester.pump();
+    expect(
+      find.text('Нет актуальных результатов проверки Direct'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('Direct countdown follows each peer deadline independently', (
     tester,
   ) async {

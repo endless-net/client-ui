@@ -9,6 +9,7 @@ import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
 import '../client/file_transfer_client.dart';
 import '../connectivity/direct_search_label.dart';
+import '../connectivity/direct_attempt_details.dart';
 
 import 'overlay_ping.dart';
 import 'file_transfers.dart';
@@ -36,9 +37,11 @@ class NetworkPeerList extends StatefulWidget {
 
 class _NetworkPeerListState extends State<NetworkPeerList> {
   final _peers = <api.Peer>[];
+  final _expanded = <String>{};
   final _uiPings = <(String, String), String?>{};
   final _pendingPings = <(String, String)>{};
   bool _probing = false;
+  api.Status? _listSnapshot;
 
   void _refreshPings() {
     if (!widget.table) return;
@@ -99,6 +102,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
 
   Future<void> _load(String token, {int pages = 1}) async {
     final snapshot = widget.status;
+    bool superseded() =>
+        widget.table &&
+        snapshot.metadata.generatedAt != widget.status.metadata.generatedAt;
     final replace = token.isEmpty;
     final peers = <api.Peer>[];
     var readPages = 0;
@@ -118,15 +124,16 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
           throw ClientCallFailure.protocol('listPeers', 'snapshotNotCurrent');
         }
-        if (response.mapRevision != snapshot.agent.mapRevision ||
-            response.targetMapRevision != snapshot.agent.targetMapRevision) {
+        final latest = widget.status;
+        if (response.mapRevision != latest.agent.mapRevision ||
+            response.targetMapRevision != latest.agent.targetMapRevision) {
           throw ClientCallFailure.protocol('listPeers', 'mapRevisionMismatch');
         }
-        if (response.page.metadata.instanceId != snapshot.metadata.instanceId) {
+        if (response.page.metadata.instanceId != latest.metadata.instanceId) {
           throw ClientCallFailure.protocol('listPeers', 'wrongInstance');
         }
         if (BigInt.parse(response.page.metadata.revision.toStringUnsigned()) <
-            BigInt.parse(snapshot.metadata.revision.toStringUnsigned())) {
+            BigInt.parse(latest.metadata.revision.toStringUnsigned())) {
           throw ClientCallFailure.protocol('listPeers', 'staleRevision');
         }
         if (token.isNotEmpty && response.page.nextPageToken == token) {
@@ -138,7 +145,11 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       } while (token.isNotEmpty && readPages < pages);
       setState(() {
         if (replace) _peers.clear();
+        if (replace) _listSnapshot = snapshot;
         _peers.addAll(peers);
+        if (replace && !superseded()) {
+          _expanded.retainAll(peers.map((peer) => peer.id));
+        }
         _loadedPages = replace ? readPages : _loadedPages + readPages;
         _nextPage = token;
         _failed = false;
@@ -146,16 +157,23 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       });
       _refreshPings();
     } catch (error) {
+      if (!mounted || superseded()) return;
       recordUiFailure('peers.list', error);
-      if (!mounted) return;
       setState(() {
         _peers.clear();
+        _listSnapshot = null;
+        _expanded.clear();
         _uiPings.clear();
         _pendingPings.clear();
         _nextPage = '';
         _loading = false;
         _failed = true;
       });
+    } finally {
+      if (mounted && superseded()) {
+        _loading = true;
+        unawaited(_load('', pages: _loadedPages));
+      }
     }
   }
 
@@ -220,8 +238,15 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               dataRowMaxHeight: double.infinity,
               columns: const [
                 DataColumn(label: Text('Устройство')),
-                DataColumn(label: Text('Путь')),
-                DataColumn(label: Text('Пинг')),
+                DataColumn(
+                  label: Text('Путь'),
+                  tooltip:
+                      'Маршрут, выбранный службой для трафика к устройству',
+                ),
+                DataColumn(
+                  label: Text('Пинг'),
+                  tooltip: 'Последний RTT выбранного пути по измерению службы',
+                ),
                 DataColumn(
                   label: Text('Пинг из UI'),
                   tooltip: 'ICMP до адреса EndlessNet',
@@ -271,8 +296,24 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     api.Peer peer,
     api.PeerTransportStatus? status,
   ) {
-    final observation = status ?? (peer.hasTransport() ? peer.transport : null);
-    final path = observation?.selectedPath ?? peer.selectedPath;
+    final freshPage = identical(_listSnapshot, widget.status);
+    final observation =
+        status ??
+        (freshPage && peer.hasTransport() && peer.transport.peerId == peer.id
+            ? peer.transport
+            : null);
+    final path =
+        observation?.selectedPath ??
+        (freshPage ? peer.selectedPath : api.PathKind.PATH_KIND_UNSPECIFIED);
+    final expanded = _expanded.contains(peer.id);
+    final name = peer.hostname.isEmpty ? peer.id : peer.hostname;
+    void toggle() => setState(() {
+      if (expanded) {
+        _expanded.remove(peer.id);
+      } else {
+        _expanded.add(peer.id);
+      }
+    });
     final searchLabel = observation == null
         ? null
         : directSearchLabel(
@@ -280,8 +321,26 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             style: Theme.of(context).textTheme.bodySmall,
           );
     return DataRow(
+      key: ValueKey(peer.id),
       cells: [
-        DataCell(Text(peer.hostname.isEmpty ? peer.id : peer.hostname)),
+        DataCell(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                expanded: expanded,
+                child: IconButton(
+                  tooltip:
+                      '${expanded ? 'Свернуть' : 'Раскрыть'} диагностику Direct — $name',
+                  onPressed: toggle,
+                  icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                ),
+              ),
+              Text(name),
+            ],
+          ),
+          onTap: toggle,
+        ),
         DataCell(
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -293,6 +352,18 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 _ => 'Не подтверждён',
               }),
               ?searchLabel,
+              if (expanded)
+                DirectAttemptDetails(
+                  attempt:
+                      observation != null &&
+                          observation.searchState ==
+                              api
+                                  .TransportSearchState
+                                  .TRANSPORT_SEARCH_STATE_SEARCHING &&
+                          observation.hasDirectAttempt()
+                      ? observation.directAttempt
+                      : null,
+                ),
             ],
           ),
         ),
