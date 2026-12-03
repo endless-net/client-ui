@@ -45,6 +45,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   final _expanded = <String>{};
   final _uiPings = <(String, String), String?>{};
   final _pendingPings = <(String, String)>{};
+  final _inFlightPings = <(String, String)>{};
+  int _pingRefresh = 0;
+  bool _autoPingAllowed = false;
   bool _probing = false;
   api.Status? _listSnapshot;
 
@@ -64,7 +67,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     );
   }
 
-  void _refreshPings() {
+  Future<void> _refreshPings(api.Status snapshot, int refresh) async {
     if (!widget.table) return;
     final targets = {
       for (final peer in _peers)
@@ -73,29 +76,78 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     };
     _uiPings.removeWhere((key, _) => !targets.contains(key));
     _pendingPings.retainAll(targets);
-    _pendingPings.addAll(targets);
+    final client = widget.client;
+    if (targets.isEmpty || client is! SettingsClient) return;
+    // An overlay echo is application traffic. Only an explicitly eager
+    // effective mode permits the table to generate it in the background.
+    try {
+      final settings = await (client as SettingsClient)
+          .listSettings(
+            api.ListManagedSettingsRequest(
+              profile: api.ProfileRef(profileId: snapshot.activeProfileId),
+            ),
+            widget.timeout,
+          )
+          .timeout(widget.timeout);
+      if (!mounted ||
+          refresh != _pingRefresh ||
+          snapshot.metadata.generatedAt != widget.status.metadata.generatedAt ||
+          settings.metadata.instanceId != snapshot.metadata.instanceId ||
+          BigInt.parse(settings.metadata.revision.toStringUnsigned()) <
+              BigInt.parse(snapshot.metadata.revision.toStringUnsigned())) {
+        return;
+      }
+      final mode = settings.settings
+          .where(
+            (row) =>
+                row.key == api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS,
+          )
+          .singleOrNull;
+      if (mode == null || !mode.hasBooleanValue() || mode.booleanValue) return;
+    } catch (error) {
+      recordUiFailure('peers.pingSettings', error);
+      return;
+    }
+    _autoPingAllowed = true;
+    _pendingPings.addAll(
+      targets.where((target) => !_inFlightPings.contains(target)),
+    );
     if (!_probing) unawaited(_measurePings());
   }
 
   Future<void> _measurePings() async {
     _probing = true;
     try {
-      while (mounted && _pendingPings.isNotEmpty) {
+      while (mounted && _autoPingAllowed && _pendingPings.isNotEmpty) {
         final target = _pendingPings.first;
         _pendingPings.remove(target);
-        final ping = await widget.probePing(target.$2);
-        if (!mounted) return;
-        if (_peers.any(
-          (peer) =>
-              peer.id == target.$1 &&
-              peer.overlayAddresses.firstOrNull == target.$2,
-        )) {
-          setState(() => _uiPings[target] = ping);
-        }
+        await _measurePeerPing(target);
       }
     } finally {
       _probing = false;
     }
+  }
+
+  Future<void> _measurePeerPing((String, String) target) async {
+    if (_inFlightPings.contains(target)) return;
+    setState(() => _inFlightPings.add(target));
+    String? ping;
+    try {
+      ping = await widget.probePing(target.$2);
+    } catch (error) {
+      recordUiFailure('peers.ping', error);
+    }
+    if (!mounted) return;
+    setState(() {
+      _inFlightPings.remove(target);
+      if (_peers.any(
+        (peer) =>
+            peer.id == target.$1 &&
+            peer.overlayAddresses.firstOrNull == target.$2,
+      )) {
+        _uiPings[target] = ping;
+      }
+    });
   }
 
   var _nextPage = '';
@@ -122,6 +174,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   }
 
   Future<void> _load(String token, {int pages = 1}) async {
+    final refresh = ++_pingRefresh;
+    _autoPingAllowed = false;
     final snapshot = widget.status;
     bool superseded() =>
         widget.table &&
@@ -176,7 +230,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         _failed = false;
         _loading = false;
       });
-      _refreshPings();
+      if (!superseded()) unawaited(_refreshPings(snapshot, refresh));
     } catch (error) {
       if (!mounted || superseded()) return;
       recordUiFailure('peers.list', error);
@@ -270,7 +324,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 ),
                 DataColumn(
                   label: Text('Пинг из UI'),
-                  tooltip: 'ICMP до адреса EndlessNet',
+                  tooltip: 'Измерить ICMP до выбранного устройства',
                 ),
                 DataColumn(label: Text('Адрес EndlessNet')),
                 DataColumn(label: Text('Полученные IP:порт')),
@@ -329,6 +383,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         (freshPage ? peer.selectedPath : api.PathKind.PATH_KIND_UNSPECIFIED);
     final expanded = _expanded.contains(peer.id);
     final name = peer.hostname.isEmpty ? peer.id : peer.hostname;
+    final address = peer.overlayAddresses.firstOrNull;
+    final target = address == null ? null : (peer.id, address);
     void toggle() => setState(() {
       if (expanded) {
         _expanded.remove(peer.id);
@@ -392,7 +448,23 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         ),
         DataCell(Text(_ping(peer, path))),
         DataCell(
-          Text(_uiPings[(peer.id, peer.overlayAddresses.firstOrNull)] ?? '—'),
+          target == null
+              ? const Text('—')
+              : Tooltip(
+                  message: 'Измерить пинг — $name',
+                  child: TextButton(
+                    onPressed: _inFlightPings.contains(target)
+                        ? null
+                        : () => _measurePeerPing(target),
+                    child: Text(
+                      _inFlightPings.contains(target)
+                          ? 'Замер…'
+                          : _uiPings.containsKey(target)
+                          ? _uiPings[target] ?? '—'
+                          : 'Проверить',
+                    ),
+                  ),
+                ),
         ),
         DataCell(
           SelectableText(

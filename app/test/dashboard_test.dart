@@ -128,10 +128,49 @@ class _SharedBoards implements DashboardClient {
   );
 }
 
-class _NetworkPeers implements PeerClient {
+class _NetworkPeers implements PeerClient, SettingsClient {
   Completer<api.ListPeersResponse>? delayed;
   final calls = <String>[];
   final metadata = api.SnapshotMetadata(instanceId: 'client-instance');
+  final extraPeers = <api.Peer>[];
+  bool? lazy = false;
+  Completer<api.ListManagedSettingsResponse>? pendingSettings;
+
+  @override
+  Future<api.ListManagedSettingsResponse> listSettings(
+    api.ListManagedSettingsRequest request,
+    Duration timeout,
+  ) async {
+    expect(request.profile.profileId, 'active-profile');
+    expect(request.refresh, isFalse);
+    final pending = pendingSettings;
+    if (pending != null) {
+      pendingSettings = null;
+      return pending.future;
+    }
+    return api.ListManagedSettingsResponse(
+      metadata: metadata,
+      settings: [
+        if (lazy != null)
+          api.ManagedSetting(
+            key: api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS,
+            booleanValue: lazy,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Future<void> setPreferences(
+    api.SetPreferencesRequest request,
+    Duration timeout,
+  ) => throw UnsupportedError('read only');
+
+  @override
+  Future<void> resetPreferences(
+    api.ResetPreferencesRequest request,
+    Duration timeout,
+  ) => throw UnsupportedError('read only');
 
   @override
   Future<api.ListPeersResponse> listPeers(
@@ -150,6 +189,7 @@ class _NetworkPeers implements PeerClient {
       snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
       mapRevision: api.Status().mapRevision + 8,
       peers: [
+        if (token.isEmpty) ...extraPeers,
         if (token.isEmpty)
           api.Peer(
             id: 'one',
@@ -189,6 +229,92 @@ class _NetworkPeers implements PeerClient {
 }
 
 void main() {
+  testWidgets('lazy peer table only pings the selected device on request', (
+    tester,
+  ) async {
+    final client = _NetworkPeers()..lazy = true;
+    client.extraPeers.add(
+      api.Peer(
+        id: 'extra',
+        hostname: 'Сервер',
+        overlayAddresses: ['100.64.0.9'],
+      ),
+    );
+    final probes = <String>[];
+    Completer<String?>? slowPing;
+    var tick = 0;
+    Future<void> refresh() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              table: true,
+              client: client,
+              timeout: const Duration(seconds: 2),
+              status: api.Status(
+                activeProfileId: 'active-profile',
+                metadata: api.SnapshotMetadata(
+                  instanceId: client.metadata.instanceId,
+                  generatedAt: Timestamp.fromDateTime(
+                    DateTime.utc(2026, 12, 3, 0, 0, ++tick),
+                  ),
+                ),
+                agent: api.AgentStatus(
+                  mapRevision: api.Status().mapRevision + 8,
+                ),
+              ),
+              probePing: (address) async {
+                probes.add(address);
+                if (slowPing != null) return slowPing.future;
+                return '9 мс';
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await refresh();
+    await refresh();
+    expect(probes, isEmpty);
+    await tester.tap(find.byTooltip('Измерить пинг — Ноутбук'));
+    await tester.pumpAndSettle();
+    expect(probes, ['100.64.0.8']);
+    expect(find.text('9 мс'), findsOneWidget);
+    // A reply from an older eager snapshot must not restart automatic pings.
+    final late = Completer<api.ListManagedSettingsResponse>();
+    client.pendingSettings = late;
+    await refresh();
+    client.lazy = null;
+    await refresh();
+    late.complete(
+      api.ListManagedSettingsResponse(
+        metadata: client.metadata,
+        settings: [
+          api.ManagedSetting(
+            key: api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS,
+            booleanValue: false,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(probes, ['100.64.0.8']);
+    client.lazy = false;
+    await refresh();
+    await tester.pumpAndSettle();
+    expect(probes.skip(1), unorderedEquals(['100.64.0.8', '100.64.0.9']));
+    slowPing = Completer<String?>();
+    await refresh();
+    expect(probes, hasLength(4));
+    client.lazy = true;
+    await refresh();
+    slowPing.complete('12 мс');
+    await tester.pumpAndSettle();
+    expect(probes, hasLength(4));
+  });
+
   testWidgets('a late peer page cannot restore an older attempt', (
     tester,
   ) async {
