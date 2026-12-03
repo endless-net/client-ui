@@ -123,7 +123,7 @@ jobs:
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/ci build --target "$BUILD_TARGET"
-      - name: Windows RDP policy units
+      - name: Windows native unit tests
         if: runner.os == 'Windows'
         shell: pwsh
         run: |

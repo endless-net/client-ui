@@ -96,7 +96,13 @@ class _MainAppState extends State<MainApp> {
       setState(() => _updates = updates);
       updates.addListener(_observeUpdates);
       _syncWindowsUpdateTarget();
-      updates.start();
+      updates.start(
+        targetIsCurrent: () =>
+            mounted &&
+            !_closing &&
+            !_reconnecting &&
+            (_session?.connectivity.fresh ?? false),
+      );
     } catch (error) {
       _diagnostics.record(
         'updates',

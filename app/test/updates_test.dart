@@ -8,6 +8,7 @@ import 'package:endlessnet_client_ui/dashboard/board.dart';
 import 'package:endlessnet_client_ui/app/launch_config.dart';
 import 'package:endlessnet_client_ui/app/session.dart';
 import 'package:endlessnet_client_ui/update/controller.dart';
+import 'package:endlessnet_client_ui/update/panel.dart';
 import 'package:endlessnet_client_ui/update/releases.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -137,6 +138,302 @@ class Client implements HttpClient {
 }
 
 void main() {
+  testWidgets(
+    'the activity switch persists across UI restarts and skips the window check',
+    (tester) async {
+      var saved = false;
+      var fresh = true;
+      var installs = 0;
+      var windowReads = 0;
+      UpdateController open() => UpdateController(
+        ReleaseVersion('0.3.0'),
+        Source(),
+        (_) async {
+          installs++;
+          return 0;
+        },
+        hiddenDuration: () async {
+          windowReads++;
+          return Duration.zero;
+        },
+        readUpdateWhileActive: () async => saved,
+        writeUpdateWhileActive: (enabled) async {
+          saved = enabled;
+        },
+      );
+      Future<void> show(UpdateController controller) async {
+        await controller.loadActivityPreference();
+        controller.start(targetIsCurrent: () => fresh);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: UpdatePanel(controller: controller)),
+          ),
+        );
+        await tester.pump();
+      }
+
+      final toggle = find.widgetWithText(
+        SwitchListTile,
+        'Обновлять при любой активности окна',
+      );
+      final first = open();
+      await show(first);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(windowReads, 1);
+      expect(installs, 0);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(saved, isTrue);
+      first.dispose();
+
+      fresh = false;
+      final second = open();
+      await show(second);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(installs, 0);
+      fresh = true;
+      await tester.pump(const Duration(minutes: 1));
+      expect(installs, 1);
+      expect(windowReads, 1);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(saved, isFalse);
+      second.dispose();
+
+      final third = open();
+      await show(third);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(windowReads, 2);
+      expect(installs, 1);
+      await tester.pumpWidget(const SizedBox());
+      third.dispose();
+    },
+  );
+
+  testWidgets(
+    'changing mode during a window check defers installation to the next check',
+    (tester) async {
+      var saved = false;
+      var installs = 0;
+      final hidden = Completer<Duration>();
+      final write = Completer<void>();
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        Source(),
+        (_) async {
+          installs++;
+          return 0;
+        },
+        hiddenDuration: () => hidden.future,
+        readUpdateWhileActive: () async => saved,
+        writeUpdateWhileActive: (enabled) async {
+          await write.future;
+          saved = enabled;
+        },
+      );
+      controller.start(targetIsCurrent: () => true);
+      await tester.pump();
+      final saving = controller.setUpdateWhileActive(true);
+      hidden.complete(UpdateController.automaticUpdateDelay);
+      await tester.pump();
+      expect(installs, 0);
+      await controller.check();
+      expect(installs, 0);
+      write.complete();
+      await saving;
+      await controller.check();
+      expect(installs, 1);
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'a failed preference write keeps the previous mode and offers retry',
+    (tester) async {
+      bool saved = false, reject = true;
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        Source(),
+        (_) async => 0,
+        readUpdateWhileActive: () async => saved,
+        writeUpdateWhileActive: (enabled) async {
+          if (reject) throw StateError('write failure');
+          saved = enabled;
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: UpdatePanel(controller: controller)),
+        ),
+      );
+      final toggle = find.byType(SwitchListTile);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(
+        find.textContaining('Не удалось сохранить настройку'),
+        findsOneWidget,
+      );
+      reject = false;
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(saved, isTrue);
+      expect(
+        find.textContaining('Не удалось сохранить настройку'),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    },
+  );
+
+  testWidgets('automatic install checks continuous hiding at the minute tick', (
+    tester,
+  ) async {
+    var hidden = Duration.zero;
+    final requests = <String>[];
+    final finished = Completer<int>();
+    final controller = UpdateController(ReleaseVersion('0.3.0'), Source(), (
+      release,
+    ) {
+      requests.add(release.version.text);
+      return finished.future;
+    }, hiddenDuration: () async => hidden);
+    controller.selectTarget('profile', 'account', 'v0.4.0');
+    controller.start(targetIsCurrent: () => true);
+    await tester.pump();
+    expect(controller.status, UpdateStatus.available);
+    const delay = UpdateController.automaticUpdateDelay;
+    for (final elapsed in [
+      delay - const Duration(milliseconds: 1),
+      Duration.zero,
+    ]) {
+      hidden = elapsed;
+      await tester.pump(const Duration(minutes: 1));
+      expect(requests, isEmpty);
+    }
+    hidden = delay;
+    await tester.pump(const Duration(minutes: 1));
+    expect(controller.status, UpdateStatus.installing);
+    await controller.update();
+    await tester.pump(const Duration(minutes: 1));
+    expect(requests, ['0.4.0']);
+    finished.complete(3010);
+    await tester.pump();
+    expect(controller.status, UpdateStatus.restart);
+    controller.dispose();
+  });
+
+  testWidgets(
+    'restoring during lookup and losing the current target cancel automatic installation',
+    (tester) async {
+      const delay = UpdateController.automaticUpdateDelay;
+      var hidden = delay;
+      var fresh = true;
+      final lookup = Completer<WindowsRelease>();
+      final source = Source()..fetch = (() => lookup.future);
+      final visibility = Completer<Duration>();
+      var waitForVisibility = false;
+      var installs = 0;
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        source,
+        (_) async {
+          installs++;
+          return 0;
+        },
+        hiddenDuration: () async =>
+            waitForVisibility ? await visibility.future : hidden,
+      );
+      controller.selectTarget('p', 'first', 'v0.4.0');
+      controller.start(targetIsCurrent: () => fresh);
+      hidden = Duration.zero;
+      lookup.complete(release());
+      await tester.pump();
+      expect(installs, 0);
+      expect(controller.status, UpdateStatus.available);
+
+      waitForVisibility = true;
+      final check = controller.check();
+      await tester.pump();
+      fresh = false;
+      visibility.complete(delay);
+      await check;
+      expect(installs, 0);
+      expect(controller.status, UpdateStatus.available);
+      await controller.update();
+      expect(installs, 1);
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'an obsolete hidden-window check cannot install for another account',
+    (tester) async {
+      final visibility = Completer<Duration>();
+      final source = Source();
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        source,
+        (_) async => fail('obsolete release'),
+        hiddenDuration: () => visibility.future,
+      );
+      controller.selectTarget('p', 'first', 'v0.4.0');
+      controller.start(targetIsCurrent: () => true);
+      await tester.pump();
+      source.fetch = () async =>
+          WindowsRelease.decode(jsonEncode(metadata(tag: 'v0.2.0')));
+      controller.selectTarget('p', 'second', 'v0.2.0');
+      visibility.complete(UpdateController.automaticUpdateDelay);
+      await tester.pump();
+      expect(source.targets, ['0.4.0', '0.2.0']);
+      expect(controller.status, UpdateStatus.current);
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'installer failure permits manual retry without an automatic retry loop',
+    (tester) async {
+      var calls = 0;
+      final controller = UpdateController(
+        ReleaseVersion('0.3.0'),
+        Source(),
+        (_) async => ++calls == 1 ? 1603 : 0,
+        hiddenDuration: () async => UpdateController.automaticUpdateDelay,
+      );
+      controller.start(targetIsCurrent: () => true);
+      await tester.pump();
+      expect(controller.status, UpdateStatus.failed);
+      expect(controller.failureDetails?['code'], 1603);
+      await tester.pump(const Duration(minutes: 1));
+      expect(controller.status, UpdateStatus.available);
+      expect(calls, 1);
+      await controller.update();
+      expect(calls, 2);
+      expect(controller.status, UpdateStatus.completed);
+      controller.dispose();
+    },
+  );
+
+  testWidgets('window state failure leaves the selected release available', (
+    tester,
+  ) async {
+    final controller = UpdateController(
+      ReleaseVersion('0.3.0'),
+      Source(),
+      (_) async => 0,
+      hiddenDuration: () async => throw const UpdateFailure(),
+    );
+    controller.start(targetIsCurrent: () => true);
+    await tester.pump();
+    expect(controller.status, UpdateStatus.available);
+    expect(controller.failureDetails?['operation'], 'readWindowState');
+    await controller.update();
+    expect(controller.status, UpdateStatus.completed);
+    controller.dispose();
+  });
+
   test(
     'update failures identify the failing operation without raw errors',
     () async {

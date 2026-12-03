@@ -2,11 +2,15 @@
 
 #include <windowsx.h>
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
 #include "dashboard_metrics.h"
+#include "update_activity_preference.h"
 
 namespace {
 
@@ -39,6 +43,34 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   RegisterDashboardMetrics(flutter_controller_->engine()->messenger());
+  flutter::MethodChannel<flutter::EncodableValue> updates(
+      flutter_controller_->engine()->messenger(), "endlessnet/window_updates",
+      &flutter::StandardMethodCodec::GetInstance());
+  updates.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "hiddenMilliseconds") {
+      result->Success(flutter::EncodableValue(HiddenMilliseconds(GetHandle())));
+    } else if (call.method_name() == "readUpdateWhileActive") {
+      bool enabled = false;
+      if (window_updates::ReadWhileActive(window_updates::kSettingsKey, enabled) == ERROR_SUCCESS) {
+        result->Success(flutter::EncodableValue(enabled));
+      } else {
+        result->Error("readUpdateWhileActive");
+      }
+    } else if (call.method_name() == "writeUpdateWhileActive") {
+      const auto* enabled = std::get_if<bool>(call.arguments());
+      if (!enabled) {
+        result->Error("invalidUpdateSetting");
+        return;
+      }
+      if (window_updates::WriteWhileActive(window_updates::kSettingsKey, *enabled) == ERROR_SUCCESS) {
+        result->Success();
+      } else {
+        result->Error("writeUpdateWhileActive");
+      }
+    } else {
+      result->NotImplemented();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -98,6 +130,12 @@ void FlutterWindow::RestoreFromTray(HWND window) {
   SetForegroundWindow(window);
 }
 
+int64_t FlutterWindow::HiddenMilliseconds(HWND window) {
+  if (!window) return 0;
+  return hidden_duration_.Observe(IsWindowVisible(window) != FALSE,
+                                  IsIconic(window) != FALSE, GetTickCount64());
+}
+
 void FlutterWindow::ShowTrayMenu(HWND window, POINT position) {
   HMENU menu = CreatePopupMenu();
   if (!menu) {
@@ -131,6 +169,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Capture even a brief restore between two release checks.
+  if (message == WM_WINDOWPOSCHANGED || message == WM_SIZE) {
+    HiddenMilliseconds(hwnd);
+  }
   if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_CLOSE) {
     if (EnsureTrayIcon(hwnd)) {
       ShowWindow(hwnd, SW_HIDE);

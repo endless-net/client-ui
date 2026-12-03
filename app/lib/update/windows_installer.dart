@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'controller.dart';
 import 'releases.dart';
 
@@ -24,15 +26,31 @@ Future<UpdateController> openWindowsUpdates() async {
   }
 
   final version = await installedVersion();
-  return UpdateController(version, GitHubReleases(), (release) async {
-    final result = await Process.run(powershell, [
-      ...prefix,
-      script,
-      '-Mode',
-      'Request',
-      '-Version',
-      release.version.text,
-    ]);
-    return result.exitCode;
-  }, installedVersion: installedVersion);
+  const channel = MethodChannel('endlessnet/window_updates');
+  final updates = UpdateController(
+    version,
+    GitHubReleases(),
+    (release) async {
+      final result = await Process.run(powershell, [
+        ...prefix,
+        script,
+        '-Mode',
+        'Request',
+        '-Version',
+        release.version.text,
+      ]);
+      return result.exitCode;
+    },
+    installedVersion: installedVersion,
+    hiddenDuration: () async {
+      final ms = await channel.invokeMethod<int>('hiddenMilliseconds');
+      return Duration(milliseconds: ms ?? 0);
+    },
+    readUpdateWhileActive: () async =>
+        await channel.invokeMethod<bool>('readUpdateWhileActive') ?? false,
+    writeUpdateWhileActive: (enabled) =>
+        channel.invokeMethod<void>('writeUpdateWhileActive', enabled),
+  );
+  await updates.loadActivityPreference();
+  return updates;
 }
