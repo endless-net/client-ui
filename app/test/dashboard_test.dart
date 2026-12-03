@@ -462,6 +462,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Relay'), findsOneWidget);
+    expect(find.text('К 198.51.100.21:1536'), findsNothing);
     expect(find.text('31 мс'), findsOneWidget);
     expect(find.text('42 мс'), findsNothing);
     await tester.tap(find.text('Показать ещё'));
@@ -479,6 +480,8 @@ void main() {
     expect(find.textContaining('встречный ответ'), findsNothing);
     expect(find.textContaining('шифрованного обмена'), findsNothing);
     expect(find.text('42 мс'), findsOneWidget);
+    expect(find.text('К 198.51.100.21:1536'), findsNothing);
+    expect(find.text('К 192.0.2.21:62720'), findsNothing);
     final confirmed = api.PeerTransportStatus.fromBuffer(next.writeToBuffer());
     confirmed.directAttempt.encryptedExchange =
         api.DirectExchangeState.DIRECT_EXCHANGE_STATE_CONFIRMED;
@@ -617,6 +620,10 @@ void main() {
       expect(find.text('31 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('42 мс'), table ? findsOneWidget : findsNothing);
       expect(find.text('Direct'), table ? findsOneWidget : findsNothing);
+      expect(
+        find.text('К 198.51.100.21:1536'),
+        table ? findsOneWidget : findsNothing,
+      );
       expect(find.textContaining('Поиск Direct'), findsNothing);
       expect(
         find.text('192.0.2.21:62720\n198.51.100.21:1536'),

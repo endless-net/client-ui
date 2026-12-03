@@ -434,6 +434,11 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   'Нет актуального эндпоинта',
                 _ => 'Не подтверждён',
               }),
+              if (freshPage &&
+                  path == api.PathKind.PATH_KIND_DIRECT &&
+                  peer.selectedPath == path &&
+                  peer.selectedEndpoint.isNotEmpty)
+                SelectableText('К ${peer.selectedEndpoint}'),
               ?searchLabel,
               if (expanded)
                 DirectAttemptDetails(
