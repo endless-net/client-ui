@@ -7,9 +7,12 @@ import 'package:flutter/material.dart';
 
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
+import '../client/file_transfer_client.dart';
 import '../connectivity/direct_search_label.dart';
 
 import 'overlay_ping.dart';
+import 'file_transfers.dart';
+import 'shared_folders.dart';
 
 class NetworkPeerList extends StatefulWidget {
   const NetworkPeerList({
@@ -174,6 +177,36 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (!widget.table && widget.client is SharedFolderClient)
+          TextButton.icon(
+            icon: const Icon(Icons.folder_shared_outlined),
+            label: const Text('Общие папки'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => SharedFolders(
+                  client: widget.client as SharedFolderClient,
+                  status: widget.status,
+                  timeout: widget.timeout,
+                  peers: List.of(_peers),
+                ),
+              ),
+            ),
+          ),
+        if (!widget.table && widget.client is FileTransferClient)
+          TextButton.icon(
+            icon: const Icon(Icons.folder_copy_outlined),
+            label: const Text('Передача файлов'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => FileTransfers(
+                  client: widget.client as FileTransferClient,
+                  status: widget.status,
+                  timeout: widget.timeout,
+                  peers: List.of(_peers),
+                ),
+              ),
+            ),
+          ),
         if (!widget.table)
           Text(
             'Устройства активной сети EndlessNet',

@@ -5,6 +5,7 @@ import 'call_failure.dart';
 import 'connectivity_client.dart';
 import 'dashboard_client.dart';
 import 'enrollment_client.dart';
+import 'file_transfer_client.dart';
 import 'recent_logs_client.dart';
 import 'revocation_client.dart';
 import 'session_login_client.dart';
@@ -14,6 +15,8 @@ import 'session_login_client.dart';
 final class GrpcEnrollmentClient
     implements
         EnrollmentClient,
+        FileTransferClient,
+        SharedFolderClient,
         ConnectivityClient,
         PeerClient,
         ResourceClient,
@@ -22,13 +25,208 @@ final class GrpcEnrollmentClient
         RecentLogsClient,
         SessionLoginClient,
         DashboardClient {
-  GrpcEnrollmentClient(this._client, {required this.maxFailureBytes}) {
+  GrpcEnrollmentClient(
+    this._client, {
+    required this.maxFailureBytes,
+    this.fileSelection,
+  }) {
     if (maxFailureBytes <= 0 || maxFailureBytes > 65536) {
       throw ArgumentError('failure budget');
     }
   }
   final api.ClientServiceClient _client;
+  final Future<T> Function<T>(Future<T> Function(GrpcEnrollmentClient))?
+  fileSelection;
   final int maxFailureBytes;
+
+  @override
+  Future<api.ListFileTransfersResponse> listFileTransfers(
+    api.ListFileTransfersRequest request,
+    Duration timeout,
+  ) => _invoke(
+    'listFileTransfers',
+    () => _client.listFileTransfers(request, options: _options(timeout)),
+  );
+
+  @override
+  Future<api.SharedFileResult> operateOnFile(
+    api.StartSharedFileOperationRequest request,
+    Duration timeout,
+  ) async {
+    final select = fileSelection;
+    if ((request.hasRead() || request.hasWrite()) && select != null) {
+      return select((client) => client.operateOnFile(request, timeout));
+    }
+    final reply = await _invoke(
+      'startSharedFileOperation',
+      () =>
+          _client.startSharedFileOperation(request, options: _options(timeout)),
+    );
+    if (!reply.hasResult() || reply.result.operationId != request.operationId) {
+      throw ClientCallFailure.protocol('startSharedFileOperation');
+    }
+    return reply.result;
+  }
+
+  @override
+  Future<api.SharedFileResult> sharedFileResult(
+    api.GetSharedFileResultRequest request,
+    Duration timeout,
+  ) async {
+    final reply = await _invoke(
+      'getSharedFileResult',
+      () => _client.getSharedFileResult(request, options: _options(timeout)),
+    );
+    if (!reply.hasResult() || reply.result.operationId != request.operationId) {
+      throw ClientCallFailure.protocol('getSharedFileResult');
+    }
+    return reply.result;
+  }
+
+  @override
+  Future<api.ListSharedFolderEntriesResponse> browseFolder(
+    api.ListSharedFolderEntriesRequest request,
+    Duration timeout,
+  ) => _invoke(
+    'listSharedFolderEntries',
+    () => _client.listSharedFolderEntries(request, options: _options(timeout)),
+  );
+
+  @override
+  Future<api.ListSharedFolderGrantsResponse> listFolders(
+    api.ListSharedFolderGrantsRequest request,
+    Duration timeout,
+  ) => _invoke(
+    'listSharedFolderGrants',
+    () => _client.listSharedFolderGrants(request, options: _options(timeout)),
+  );
+
+  @override
+  Future<api.SharedFolderGrant> setFolder(
+    api.SetSharedFolderGrantRequest request,
+    Duration timeout,
+  ) async {
+    final select = fileSelection;
+    if (request.localFolder.isNotEmpty && select != null) {
+      return select((client) => client.setFolder(request, timeout));
+    }
+    final r = await _invoke(
+      'setSharedFolderGrant',
+      () => _client.setSharedFolderGrant(request, options: _options(timeout)),
+    );
+    if (!r.hasGrant() ||
+        r.grant.grantId != request.grantId ||
+        r.grant.folderId != request.folderId) {
+      throw ClientCallFailure.protocol('setSharedFolderGrant');
+    }
+    return r.grant;
+  }
+
+  @override
+  Future<api.SharedFolderGrant> revokeFolder(
+    api.RevokeSharedFolderGrantRequest request,
+    Duration timeout,
+  ) async {
+    final r = await _invoke(
+      'revokeSharedFolderGrant',
+      () =>
+          _client.revokeSharedFolderGrant(request, options: _options(timeout)),
+    );
+    if (!r.hasGrant() ||
+        r.grant.grantId != request.grantId ||
+        !r.grant.hasRevokedAt()) {
+      throw ClientCallFailure.protocol('revokeSharedFolderGrant');
+    }
+    return r.grant;
+  }
+
+  api.FileDelivery _delivery(
+    api.FileDelivery? delivery,
+    String operation,
+    String id,
+  ) {
+    if (delivery == null ||
+        delivery.operationId != id ||
+        !delivery.hasSender() ||
+        !delivery.hasRecipient() ||
+        delivery.state ==
+            api.FileDeliveryState.FILE_DELIVERY_STATE_UNSPECIFIED) {
+      throw ClientCallFailure.protocol(operation);
+    }
+    return delivery;
+  }
+
+  @override
+  Future<api.FileDelivery> getFile(
+    api.GetFileTransferRequest request,
+    Duration timeout,
+  ) async {
+    final r = await _invoke(
+      'getFileTransfer',
+      () => _client.getFileTransfer(request, options: _options(timeout)),
+    );
+    return _delivery(
+      r.hasTransfer() ? r.transfer : null,
+      'getFileTransfer',
+      request.operationId,
+    );
+  }
+
+  @override
+  Future<api.FileDelivery> sendFile(
+    api.StartFileTransferRequest request,
+    Duration timeout,
+  ) async {
+    final select = fileSelection;
+    if (select != null) {
+      return select((client) => client.sendFile(request, timeout));
+    }
+    final r = await _invoke(
+      'startFileTransfer',
+      () => _client.startFileTransfer(request, options: _options(timeout)),
+    );
+    return _delivery(
+      r.hasTransfer() ? r.transfer : null,
+      'startFileTransfer',
+      request.operationId,
+    );
+  }
+
+  @override
+  Future<api.FileDelivery> acceptFile(
+    api.AcceptFileTransferRequest request,
+    Duration timeout,
+  ) async {
+    final select = fileSelection;
+    if (select != null) {
+      return select((client) => client.acceptFile(request, timeout));
+    }
+    final r = await _invoke(
+      'acceptFileTransfer',
+      () => _client.acceptFileTransfer(request, options: _options(timeout)),
+    );
+    return _delivery(
+      r.hasTransfer() ? r.transfer : null,
+      'acceptFileTransfer',
+      request.operationId,
+    );
+  }
+
+  @override
+  Future<api.FileDelivery> cancelFile(
+    api.CancelFileTransferRequest request,
+    Duration timeout,
+  ) async {
+    final r = await _invoke(
+      'cancelFileTransfer',
+      () => _client.cancelFileTransfer(request, options: _options(timeout)),
+    );
+    return _delivery(
+      r.hasTransfer() ? r.transfer : null,
+      'cancelFileTransfer',
+      request.operationId,
+    );
+  }
 
   @override
   Future<api.ListResourcesResponse> listResources(

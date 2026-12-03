@@ -375,8 +375,10 @@ void windowsPipeWorker((SendPort, WindowsPipeConfig) input) async {
     try {
       while (!stopping) {
         // Data/read-control only, no FILE_CREATE_PIPE_INSTANCE; overlapped I/O,
-        // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, never delegation.
-        handle = win.createFile(path, 0x120183, 3, 3, 0x40110000, openError);
+        // A dedicated connection for the owner's chosen file permits local
+        // impersonation. All other connections request identification only.
+        final flags = config.fileSelection ? 0x40120000 : 0x40110000;
+        handle = win.createFile(path, 0x120183, 3, 3, flags, openError);
         if (handle != -1) break;
         final error = openError.value;
         if (error != 231) {

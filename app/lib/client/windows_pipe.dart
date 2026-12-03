@@ -95,9 +95,25 @@ Future<WindowsEnrollmentConnection> connectWindowsEnrollment({
     ),
   );
   try {
+    Future<T> selectFile<T>(
+      Future<T> Function(GrpcEnrollmentClient) operation,
+    ) async {
+      final files = await connectWindowsEnrollment(
+        config: config.forFileSelection(),
+        expectedContractSha256: expectedContractSha256,
+        maxFailureBytes: maxFailureBytes,
+      );
+      try {
+        return await operation(files.client);
+      } finally {
+        await files.close();
+      }
+    }
+
     final client = GrpcEnrollmentClient(
       api.ClientServiceClient(channel),
       maxFailureBytes: maxFailureBytes,
+      fileSelection: config.fileSelection ? null : selectFile,
     );
     final runtime = await client.runtimeInfo(config.connectTimeout);
     if (runtime.instanceId != config.instanceId ||

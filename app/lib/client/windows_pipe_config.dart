@@ -25,6 +25,7 @@ final class WindowsPipeConfig {
     required this.connectTimeout,
     required this.writeTimeout,
     required this.maxPendingWriteBytes,
+    this.fileSelection = false,
   }) {
     if (!isWindowsPipeLibraryPath(nativeLibraryPath) ||
         !RegExp(
@@ -49,6 +50,16 @@ final class WindowsPipeConfig {
   final Duration connectTimeout;
   final Duration writeTimeout;
   final int maxPendingWriteBytes;
+  final bool fileSelection;
+  WindowsPipeConfig forFileSelection() => WindowsPipeConfig(
+    instanceId: instanceId,
+    serverSid: serverSid,
+    nativeLibraryPath: nativeLibraryPath,
+    connectTimeout: connectTimeout,
+    writeTimeout: writeTimeout,
+    maxPendingWriteBytes: maxPendingWriteBytes,
+    fileSelection: true,
+  );
   String get path => r'\\.\pipe\endlessnet-client-' + instanceId;
 }
 
