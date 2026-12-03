@@ -237,6 +237,7 @@ void main() {
       api.Peer(
         id: 'extra',
         hostname: 'Сервер',
+        selectionReasonKey: 'client.transport.no_endpoint',
         overlayAddresses: ['100.64.0.9'],
       ),
     );
@@ -266,7 +267,7 @@ void main() {
               probePing: (address) async {
                 probes.add(address);
                 if (slowPing != null) return slowPing.future;
-                return '9 мс';
+                return address == '100.64.0.9' ? null : '9 мс';
               },
             ),
           ),
@@ -278,10 +279,14 @@ void main() {
     await refresh();
     await refresh();
     expect(probes, isEmpty);
-    await tester.tap(find.byTooltip('Измерить пинг — Ноутбук'));
+    expect(find.text('Нет актуального эндпоинта'), findsOneWidget);
+    final button = find.byTooltip('Измерить пинг — Сервер');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
     await tester.pumpAndSettle();
-    expect(probes, ['100.64.0.8']);
-    expect(find.text('9 мс'), findsOneWidget);
+    expect(probes, ['100.64.0.9']);
+    expect(find.text('9 мс'), findsNothing);
+    expect(button, findsOneWidget);
     // A reply from an older eager snapshot must not restart automatic pings.
     final late = Completer<api.ListManagedSettingsResponse>();
     client.pendingSettings = late;
@@ -300,7 +305,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(probes, ['100.64.0.8']);
+    expect(probes, ['100.64.0.9']);
     client.lazy = false;
     await refresh();
     await tester.pumpAndSettle();

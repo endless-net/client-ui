@@ -428,6 +428,10 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               Text(switch (path) {
                 api.PathKind.PATH_KIND_DIRECT => 'Direct',
                 api.PathKind.PATH_KIND_RELAY => 'Relay',
+                _
+                    when peer.selectionReasonKey ==
+                        'client.transport.no_endpoint' =>
+                  'Нет актуального эндпоинта',
                 _ => 'Не подтверждён',
               }),
               ?searchLabel,
