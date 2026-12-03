@@ -24,7 +24,19 @@ final class WindowsUserStateDirectory {
   static Future<WindowsUserStateDirectory> open(
     String libraryPath, {
     bool recoveryLog = false,
-  }) async {
+  }) => _open(
+    libraryPath,
+    recoveryLog ? 'en_ui_open_recovery_log' : 'en_ui_open_private_state',
+  );
+
+  static Future<WindowsUserStateDirectory> openRemoteTrust(
+    String libraryPath,
+  ) => _open(libraryPath, 'en_ui_open_remote_trust');
+
+  static Future<WindowsUserStateDirectory> _open(
+    String libraryPath,
+    String symbol,
+  ) async {
     if (!Platform.isWindows ||
         Abi.current() != Abi.windowsX64 ||
         !isWindowsPipeLibraryPath(libraryPath)) {
@@ -38,7 +50,7 @@ final class WindowsUserStateDirectory {
         );
       }
       final (path, address, created) = await Isolate.run(
-        () => _openState(libraryPath, recoveryLog),
+        () => _openState(libraryPath, symbol),
       );
       return WindowsUserStateDirectory._(
         File(path),
@@ -64,7 +76,7 @@ final class WindowsUserStateDirectory {
   }
 }
 
-(String, int, bool) _openState(String libraryPath, bool recoveryLog) {
+(String, int, bool) _openState(String libraryPath, String symbol) {
   final library = DynamicLibrary.open(libraryPath);
   final open = library
       .lookupFunction<
@@ -82,7 +94,7 @@ final class WindowsUserStateDirectory {
           Pointer<Int32>,
           Pointer<Uint32>,
         )
-      >(recoveryLog ? 'en_ui_open_recovery_log' : 'en_ui_open_private_state');
+      >(symbol);
   final path = calloc<Uint16>(32768).cast<Utf16>();
   final guard = calloc<Pointer<Void>>();
   final error = calloc<Uint32>();

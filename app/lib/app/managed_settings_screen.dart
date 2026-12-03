@@ -112,21 +112,100 @@ class _ManagedSettingsState extends State<ManagedSettingsScreen> {
       );
       return;
     }
-    await _read(
-      change: () => widget.client.setPreferences(
-        api.SetPreferencesRequest(
-          profile: profile,
-          mutation: mutation,
-          patch: api.PreferencesPatch(lazyConnections: value),
-        ),
-        widget.timeout,
+    final patch = switch (row.key) {
+      api.PreferenceKey.PREFERENCE_KEY_ALLOW_INBOUND => api.PreferencesPatch(
+        allowInbound: value,
       ),
-    );
+      api.PreferenceKey.PREFERENCE_KEY_ACCEPT_DNS => api.PreferencesPatch(
+        acceptDns: value,
+      ),
+      api.PreferenceKey.PREFERENCE_KEY_ACCEPT_ROUTES => api.PreferencesPatch(
+        acceptRoutes: value,
+      ),
+      api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS => api.PreferencesPatch(
+        lazyConnections: value,
+      ),
+      _ => null,
+    };
+    if (patch != null) {
+      await _read(
+        change: () => widget.client.setPreferences(
+          api.SetPreferencesRequest(
+            profile: profile,
+            mutation: mutation,
+            patch: patch,
+          ),
+          widget.timeout,
+        ),
+      );
+    }
+  }
+
+  static const labels = {
+    api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS:
+        'Соединения по требованию',
+    api.PreferenceKey.PREFERENCE_KEY_ALLOW_INBOUND: 'Новые входящие соединения',
+    api.PreferenceKey.PREFERENCE_KEY_ACCEPT_DNS: 'Назначенный сетью DNS',
+    api.PreferenceKey.PREFERENCE_KEY_ACCEPT_ROUTES:
+        'Назначенные сетью маршруты',
+  };
+  String flag(bool value) => value ? 'включено' : 'выключено';
+  String ref(api.DevicePolicyRef policy) =>
+      '${policy.policyId}, редакция ${policy.revision}';
+
+  String _observation(api.DevicePolicyObservation obs) {
+    final state = switch (obs.state) {
+      api.DevicePolicyState.DEVICE_POLICY_STATE_APPLIED => 'Применена',
+      api.DevicePolicyState.DEVICE_POLICY_STATE_REMOVED => 'Снята',
+      api.DevicePolicyState.DEVICE_POLICY_STATE_UNASSIGNED =>
+        'Политика отсутствует',
+      api.DevicePolicyState.DEVICE_POLICY_STATE_CONFLICT =>
+        'Конфликт обязательных значений',
+      api.DevicePolicyState.DEVICE_POLICY_STATE_UNSUPPORTED =>
+        'Не поддерживается',
+      api.DevicePolicyState.DEVICE_POLICY_STATE_FAILED => 'Ошибка применения',
+      _ => 'Применение не подтверждено',
+    };
+    final scope = switch (obs.scope) {
+      api.DevicePolicyScope.DEVICE_POLICY_SCOPE_WINDOWS_MACHINE =>
+        'Компьютер Windows',
+      api.DevicePolicyScope.DEVICE_POLICY_SCOPE_ANDROID_WORK_PROFILE =>
+        'Рабочий профиль Android',
+      _ => 'Область не определена',
+    };
+    return [
+      fresh ? state : 'Последнее показание · $state',
+      '$scope · ${obs.scopeId}',
+      if (obs.deviceId.isNotEmpty) 'Устройство ${obs.deviceId}',
+      if (obs.hasObserved()) 'Назначение ${ref(obs.observed)}',
+      if (obs.hasObservedAt())
+        'Проверено ${obs.observedAt.toDateTime().toLocal()}',
+      if (obs.hasLastApplied()) 'Последнее применение ${ref(obs.lastApplied)}',
+      if (obs.hasLastAppliedAt())
+        'Применено ${obs.lastAppliedAt.toDateTime().toLocal()}',
+      if (obs.reasonKey.isNotEmpty) obs.reasonKey,
+    ].join('\n');
   }
 
   Widget _field(api.ManagedSetting row) {
+    final lazy = row.key == api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS;
+    final source = switch (row.control.source) {
+      api.SettingSource.SETTING_SOURCE_USER => 'Выбор пользователя',
+      api.SettingSource.SETTING_SOURCE_DEFAULT =>
+        lazy ? 'Настройка пространства' : 'По умолчанию',
+      api.SettingSource.SETTING_SOURCE_DEVICE_POLICY => 'Политика устройства',
+      api.SettingSource.SETTING_SOURCE_ACCOUNT_POLICY => 'Политика Account',
+      _ => 'Источник не определён',
+    };
+    final confirmed = const {
+      api.DevicePolicyState.DEVICE_POLICY_STATE_APPLIED,
+      api.DevicePolicyState.DEVICE_POLICY_STATE_REMOVED,
+      api.DevicePolicyState.DEVICE_POLICY_STATE_UNASSIGNED,
+      api.DevicePolicyState.DEVICE_POLICY_STATE_CONFLICT,
+    }.contains(snapshot?.observation.state);
     final mutable =
         fresh &&
+        (lazy || confirmed) &&
         !busy &&
         !row.control.locked &&
         row.control.mutation.availability ==
@@ -135,20 +214,41 @@ class _ManagedSettingsState extends State<ManagedSettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SwitchListTile(
-          title: const Text('Соединения по требованию'),
-          subtitle: Text(
-            row.hasUserRequested()
-                ? 'Только для этого клиента'
-                : 'Настройка пространства',
-          ),
+          title: Text(labels[row.key]!),
           value: row.booleanValue,
+          subtitle: Text(
+            [
+              '${flag(row.booleanValue)} · $source',
+              if (lazy && row.hasUserRequested())
+                'Только для этого клиента'
+              else if (row.hasUserRequested())
+                'Сохранённый выбор · ${flag(row.userRequested)}',
+              if (row.hasDeviceRequired())
+                'Устройство · ${flag(row.deviceRequired)}',
+              if (row.hasAccountRequired())
+                'Account ${row.accountPolicyId} · ${flag(row.accountRequired)}',
+              if (row.control.locked)
+                switch (row.control.mutation.actionOwner) {
+                  api.ActionOwner.ACTION_OWNER_DEVICE_ADMINISTRATOR =>
+                    'Изменение заблокировано администратором устройства',
+                  api.ActionOwner.ACTION_OWNER_ACCESS_ADMINISTRATOR =>
+                    'Изменение заблокировано администратором доступа',
+                  _ => 'Изменение заблокировано',
+                },
+            ].join('\n'),
+          ),
           onChanged: mutable ? (v) => _change(row, v) : null,
         ),
         if (row.hasUserRequested())
           TextButton(
             onPressed: mutable ? () => _change(row, null) : null,
-            child: const Text('Использовать настройку пространства'),
+            child: Text(
+              lazy
+                  ? 'Использовать настройку пространства'
+                  : 'Сбросить локальный выбор',
+            ),
           ),
+        const Divider(),
       ],
     );
   }
@@ -171,9 +271,10 @@ class _ManagedSettingsState extends State<ManagedSettingsScreen> {
         if (busy) const LinearProgressIndicator(),
         if (problem case final message?) Text(message),
         if (snapshot case final data?) ...[
+          SelectableText(_observation(data.observation)),
+          const Divider(),
           for (final row in data.settings)
-            if (row.key == api.PreferenceKey.PREFERENCE_KEY_LAZY_CONNECTIONS &&
-                row.hasBooleanValue())
+            if (labels.containsKey(row.key) && row.hasBooleanValue())
               _field(row),
         ],
       ],

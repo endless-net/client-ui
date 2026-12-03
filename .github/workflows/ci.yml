@@ -123,6 +123,16 @@ jobs:
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/ci build --target "$BUILD_TARGET"
+      - name: Windows RDP policy units
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = (Resolve-Path 'app/build/windows/x64/rdp/stage').Path
+          cmake -S app/native/windows/test -B "$env:RUNNER_TEMP/rdp-policy" -A x64 "-DRDP_STAGE:PATH=$stage"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP/rdp-policy" --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir "$env:RUNNER_TEMP/rdp-policy" -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
           name: client-ui-${{ matrix.target }}

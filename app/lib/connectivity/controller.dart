@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
+import '../client/remote_access_client.dart';
 
 enum _DnsValidation { invalidFailureState, invalidApplicationState }
 
@@ -74,6 +75,8 @@ final class ConnectivityController extends ChangeNotifier {
   ConnectivityReadFailure? get readFailure => _readFailure;
   bool get busy => _mutating || _link == ConnectivityLink.loading;
   bool get fresh => _fresh && !_mutating;
+  Set<api.RemoteAccessProtocol> get remoteProtocols =>
+      availableRemoteProtocols(fresh ? _runtime : null);
   bool get uncertain => _uncertain;
   bool get hasDeviceContext => _hadDeviceContext;
   api.Status? get snapshot => _snapshot == null

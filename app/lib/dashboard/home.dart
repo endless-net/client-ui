@@ -536,6 +536,7 @@ class _DashboardHomeState extends State<DashboardHome> {
           client: client,
           timeout: timeout,
           status: snapshot,
+          remoteProtocols: controller.remoteProtocols,
         ),
         if (client is ResourceClient)
           NetworkResourceList(

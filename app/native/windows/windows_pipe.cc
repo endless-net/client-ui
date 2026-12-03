@@ -324,6 +324,11 @@ extern "C" __declspec(dllexport) BOOL en_ui_open_recovery_log(
   return OpenInstalledPrivateState(L"recovery.bin", output, capacity, guard, created, error);
 }
 
+extern "C" __declspec(dllexport) BOOL en_ui_open_remote_trust(
+    wchar_t* output, DWORD capacity, void** guard, BOOL* created, DWORD* error) {
+  return OpenInstalledPrivateState(L"remote-trust.bin", output, capacity, guard, created, error);
+}
+
 #ifdef ENDLESSNET_NATIVE_FIXTURE
 // Fixture-only export is absent from the installed production DLL.
 extern "C" __declspec(dllexport) BOOL en_ui_open_private_state_fixture(

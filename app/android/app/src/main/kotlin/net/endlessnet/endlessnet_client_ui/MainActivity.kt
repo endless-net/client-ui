@@ -1,6 +1,9 @@
 package net.endlessnet.endlessnet_client_ui
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -19,7 +22,13 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private val lock = Any()
-    private val settings by lazy { ManagedSettingsBridge() }
+    private val settings by lazy { ManagedSettingsBridge(applicationContext) }
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED) settings.notifyChanged()
+        }
+    }
+    private var watchingSettings = false
     private var process: java.lang.Process? = null
     private var starting = false
     private var closed = false
@@ -59,6 +68,15 @@ class MainActivity : FlutterActivity() {
         }
         // Existing installations can connect immediately. Enrollment is explicit.
         registered = File(noBackupFilesDir, "enrollment/registered").isFile
+        if (Build.VERSION.SDK_INT == 34 && !watchingSettings) {
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+            watchingSettings = true
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        settings.notifyChanged()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -87,6 +105,7 @@ class MainActivity : FlutterActivity() {
                 }
                 try {
                     check(key.size == 32)
+                    settings.snapshot()
                     val binary = File(applicationInfo.nativeLibraryDir, "libendlessnet.so")
                     synchronized(lock) {
                         check(!closed)
@@ -203,6 +222,7 @@ class MainActivity : FlutterActivity() {
         }
         connection?.let { unbindService(it) }
         connection = null
+        if (watchingSettings) unregisterReceiver(receiver)
         settings.close()
         super.onDestroy()
     }

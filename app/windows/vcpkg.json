@@ -1,0 +1,6 @@
+{
+  "name": "endlessnet-remote-desktop",
+  "version-string": "1",
+  "builtin-baseline": "6e8a494bb1e2c192c877cb7997202e3bbe6f0416",
+  "dependencies": ["cjson", "openssl", "zlib"]
+}

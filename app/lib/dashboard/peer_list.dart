@@ -1,6 +1,7 @@
 import '../mcp/protocol.dart' show recordUiFailure;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/material.dart';
@@ -8,6 +9,8 @@ import 'package:flutter/material.dart';
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
 import '../client/file_transfer_client.dart';
+import '../client/remote_access_client.dart';
+import '../remote_access/remote_page.dart';
 import '../connectivity/direct_search_label.dart';
 import '../connectivity/direct_attempt_details.dart';
 
@@ -21,6 +24,7 @@ class NetworkPeerList extends StatefulWidget {
     required this.client,
     required this.timeout,
     required this.status,
+    this.remoteProtocols = const {},
     this.table = false,
     this.probePing = probeOverlayPing,
   });
@@ -30,6 +34,7 @@ class NetworkPeerList extends StatefulWidget {
   final PeerClient client;
   final Duration timeout;
   final api.Status status;
+  final Set<api.RemoteAccessProtocol> remoteProtocols;
 
   @override
   State<NetworkPeerList> createState() => _NetworkPeerListState();
@@ -42,6 +47,22 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   final _pendingPings = <(String, String)>{};
   bool _probing = false;
   api.Status? _listSnapshot;
+
+  RemoteMachineActions? _remoteActions(api.Peer peer) {
+    final client = widget.client;
+    if (!Platform.isWindows ||
+        client is! RemoteAccessClient ||
+        widget.remoteProtocols.isEmpty) {
+      return null;
+    }
+    return RemoteMachineActions(
+      client: client as RemoteAccessClient,
+      peer: peer,
+      status: widget.status,
+      timeout: widget.timeout,
+      protocols: widget.remoteProtocols,
+    );
+  }
 
   void _refreshPings() {
     if (!widget.table) return;
@@ -267,6 +288,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               child: ListTile(
                 leading: const Icon(Icons.devices_outlined),
                 title: Text(peer.hostname.isEmpty ? peer.id : peer.hostname),
+                trailing: _remoteActions(peer),
                 subtitle: peer.overlayAddresses.isEmpty
                     ? null
                     : Text(peer.overlayAddresses.join(', ')),
@@ -337,6 +359,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 ),
               ),
               Text(name),
+              ?_remoteActions(peer),
             ],
           ),
           onTap: toggle,

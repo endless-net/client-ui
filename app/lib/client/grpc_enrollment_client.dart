@@ -7,6 +7,7 @@ import 'dashboard_client.dart';
 import 'enrollment_client.dart';
 import 'file_transfer_client.dart';
 import 'recent_logs_client.dart';
+import 'remote_access_client.dart';
 import 'revocation_client.dart';
 import 'session_login_client.dart';
 
@@ -20,6 +21,7 @@ final class GrpcEnrollmentClient
         ConnectivityClient,
         SettingsClient,
         PeerClient,
+        RemoteAccessClient,
         ResourceClient,
         DiagnosticsClient,
         RevocationClient,
@@ -38,6 +40,8 @@ final class GrpcEnrollmentClient
   final api.ClientServiceClient _client;
   final Future<T> Function<T>(Future<T> Function(GrpcEnrollmentClient))?
   fileSelection;
+  @override
+  late final RemoteAccessRequests remoteAccess = PipeRemoteAccess(_client);
   final int maxFailureBytes;
 
   @override

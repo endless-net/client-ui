@@ -498,6 +498,7 @@ class ConnectivityPanel extends StatelessWidget {
                     client: peers!,
                     timeout: peerTimeout!,
                     status: s,
+                    remoteProtocols: c.remoteProtocols,
                     table: true,
                   )
                 else
