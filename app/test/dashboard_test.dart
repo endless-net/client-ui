@@ -133,6 +133,7 @@ class _NetworkPeers implements PeerClient, SettingsClient {
   final calls = <String>[];
   final metadata = api.SnapshotMetadata(instanceId: 'client-instance');
   final extraPeers = <api.Peer>[];
+  var mapRevision = api.Status().mapRevision + 8;
   bool? lazy = false;
   Completer<api.ListManagedSettingsResponse>? pendingSettings;
 
@@ -187,7 +188,7 @@ class _NetworkPeers implements PeerClient, SettingsClient {
     }
     return api.ListPeersResponse(
       snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
-      mapRevision: api.Status().mapRevision + 8,
+      mapRevision: mapRevision,
       peers: [
         if (token.isEmpty) ...extraPeers,
         if (token.isEmpty)
@@ -230,7 +231,7 @@ class _NetworkPeers implements PeerClient, SettingsClient {
 
 void main() {
   testWidgets(
-    'peer presence is independent of route and requires a fresh list',
+    'peer presence survives background refresh and expires on a changed map',
     (tester) async {
       final client = _NetworkPeers()..lazy = true;
       client.extraPeers.addAll([
@@ -258,9 +259,7 @@ void main() {
                       DateTime.utc(2026, 12, 7, 0, 0, ++tick),
                     ),
                   ),
-                  agent: api.AgentStatus(
-                    mapRevision: api.Status().mapRevision + 8,
-                  ),
+                  agent: api.AgentStatus(mapRevision: client.mapRevision),
                 ),
               ),
             ),
@@ -275,15 +274,17 @@ void main() {
       final late = Completer<api.ListPeersResponse>();
       client.delayed = late;
       await render();
-      expect(find.text('Онлайн'), findsNothing);
-      expect(find.text('Офлайн'), findsNothing);
-      expect(find.text('Неизвестно'), findsNWidgets(3));
+      expect(find.text('Онлайн'), findsNWidgets(2));
+      expect(find.text('Офлайн'), findsOneWidget);
+      expect(find.text('Неизвестно'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(
         tester
             .widget<TextButton>(find.widgetWithText(TextButton, 'Проверить'))
             .onPressed,
-        isNull,
+        isNotNull,
       );
+      client.extraPeers.first.selectionReasonKey = '';
       late.complete(
         await client.listPeers(
           api.ListPeersRequest(
@@ -293,8 +294,32 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Офлайн'), findsOneWidget);
-      expect(find.text('Онлайн'), findsNWidgets(2));
+      expect(find.text('Офлайн'), findsNothing);
+      expect(find.text('Онлайн'), findsNWidgets(3));
+
+      final changedMap = Completer<api.ListPeersResponse>();
+      client.delayed = changedMap;
+      client.mapRevision++;
+      await render();
+      expect(find.text('Онлайн'), findsNothing);
+      expect(find.text('Неизвестно'), findsNWidgets(3));
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Проверить'))
+            .onPressed,
+        isNull,
+      );
+      changedMap.complete(
+        await client.listPeers(
+          api.ListPeersRequest(
+            profile: api.ProfileRef(profileId: 'active-profile'),
+          ),
+          const Duration(seconds: 2),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Онлайн'), findsNWidgets(3));
     },
   );
   test(
@@ -317,80 +342,88 @@ void main() {
       );
     },
   );
-  testWidgets(
-    'peer ICMP losses count replies and exclude probe errors and old scope',
-    (tester) async {
-      final client = _NetworkPeers()..lazy = true;
-      var tick = 0;
-      var fail = false;
-      String? reply = '9 мс';
-      Completer<String?>? pending;
-      Future<void> render(String network) async {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: NetworkPeerList(
-                table: true,
-                client: client,
-                timeout: const Duration(seconds: 2),
-                status: api.Status(
-                  activeProfileId: 'active-profile',
-                  network: api.Network(id: network),
-                  metadata: api.SnapshotMetadata(
-                    instanceId: client.metadata.instanceId,
-                    generatedAt: Timestamp.fromDateTime(
-                      DateTime.utc(2026, 12, 7, 0, 0, ++tick),
-                    ),
-                  ),
-                  agent: api.AgentStatus(
-                    mapRevision: api.Status().mapRevision + 8,
+  testWidgets('service loss and RTT switch together without using UI ICMP', (
+    tester,
+  ) async {
+    final client = _NetworkPeers()..lazy = true;
+    var tick = 0;
+    var icmpCalls = 0;
+    api.PathCandidate sample(
+      api.PathKind kind,
+      int rtt,
+      int completed,
+      int lost,
+    ) => api.PathCandidate(
+      kind: kind,
+      endpoint: kind == api.PathKind.PATH_KIND_DIRECT
+          ? '203.0.113.77:41530'
+          : '',
+      probeStatistics: api.PathProbeStatistics(
+        completed: api.Status().mapRevision + completed,
+        timedOut: api.Status().mapRevision + lost,
+      ),
+    )..ensureRtt().nanos = rtt * 1000000;
+    Future<void> render(api.PathCandidate candidate) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              table: true,
+              client: client,
+              timeout: const Duration(seconds: 2),
+              status: api.Status(
+                activeProfileId: 'active-profile',
+                metadata: api.SnapshotMetadata(
+                  instanceId: client.metadata.instanceId,
+                  generatedAt: Timestamp.fromDateTime(
+                    DateTime.utc(2026, 12, 7, 0, 0, ++tick),
                   ),
                 ),
-                probePing: (_) async {
-                  if (fail) {
-                    throw const ProcessException('ping', [], 'unavailable');
-                  }
-                  if (pending != null) return pending.future;
-                  return reply;
-                },
+                agent: api.AgentStatus(mapRevision: client.mapRevision),
+                peerTransports: [
+                  api.PeerTransportStatus(
+                    peerId: 'one',
+                    selectedPath: candidate.kind,
+                    selectedCandidate: candidate,
+                    engine: 'wireguard',
+                    protocolVersion: '1',
+                  ),
+                ],
               ),
+              probePing: (_) async {
+                icmpCalls++;
+                return null;
+              },
             ),
           ),
-        );
-        await tester.pumpAndSettle();
-      }
-
-      Future<void> probe() async {
-        final button = find.byTooltip('Измерить пинг — Ноутбук');
-        await tester.ensureVisible(button);
-        await tester.tap(button);
-        await tester.pumpAndSettle();
-      }
-
-      await render('first');
-      expect(find.textContaining('% ('), findsNothing);
-      await probe();
-      expect(find.text('0.0% (0/1)'), findsOneWidget);
-      reply = null;
-      await probe();
-      expect(find.text('50.0% (1/2)'), findsOneWidget);
-      fail = true;
-      await probe();
-      expect(find.text('50.0% (1/2)'), findsOneWidget);
-      fail = false;
-      await render('first');
-      expect(find.text('50.0% (1/2)'), findsOneWidget);
-      pending = Completer<String?>();
-      await probe();
-      await render('second');
-      pending.complete(null);
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(find.textContaining('% ('), findsNothing);
-      pending = null;
-      await probe();
-      expect(find.text('100.0% (1/1)'), findsOneWidget);
-    },
-  );
+    }
+
+    await render(sample(api.PathKind.PATH_KIND_RELAY, 83, 10, 1));
+    expect(find.text('83 мс'), findsOneWidget);
+    expect(find.text('10.0% (1/10)'), findsOneWidget);
+    expect(icmpCalls, 0);
+    final pingButton = find.byTooltip('Измерить пинг — Ноутбук');
+    await tester.ensureVisible(pingButton);
+    await tester.tap(pingButton);
+    await tester.pumpAndSettle();
+    expect(icmpCalls, 1);
+    expect(find.text('10.0% (1/10)'), findsOneWidget);
+    await render(sample(api.PathKind.PATH_KIND_DIRECT, 7, 1, 0));
+    expect(find.text('7 мс'), findsOneWidget);
+    expect(find.text('0.0% (0/1)'), findsOneWidget);
+    expect(find.text('К 203.0.113.77:41530'), findsOneWidget);
+    expect(find.text('83 мс'), findsNothing);
+    expect(find.text('100.0% (1/1)'), findsNothing);
+    final pending = sample(api.PathKind.PATH_KIND_DIRECT, 7, 0, 0)
+      ..clearProbeStatistics();
+    await render(pending);
+    expect(find.text('Нет замеров'), findsOneWidget);
+    await render(sample(api.PathKind.PATH_KIND_DIRECT, 7, 1, 2));
+    expect(find.text('Нет замеров'), findsOneWidget);
+  });
 
   testWidgets(
     'peer table shows observed tunnel protocol only on a selected path',
@@ -692,6 +725,9 @@ void main() {
     expect(find.textContaining('51000'), findsOneWidget);
     final next = api.PeerTransportStatus.fromBuffer(first.writeToBuffer())
       ..directAttempt = trial('replacement', 62000, 2)
+      ..selectedCandidate = (api.PathCandidate(
+        kind: api.PathKind.PATH_KIND_DIRECT,
+      )..ensureRtt().nanos = 42000000)
       ..selectedPath = api.PathKind.PATH_KIND_DIRECT;
     await render([next, second]);
     expect(find.textContaining('64012'), findsNothing);
@@ -813,12 +849,19 @@ void main() {
                   api.PeerTransportStatus(
                     peerId: 'one',
                     selectedPath: api.PathKind.PATH_KIND_DIRECT,
+                    selectedCandidate: api.PathCandidate(
+                      kind: api.PathKind.PATH_KIND_DIRECT,
+                      endpoint: '198.51.100.21:1536',
+                    )..ensureRtt().nanos = 42000000,
                     searchState:
                         api.TransportSearchState.TRANSPORT_SEARCH_STATE_IDLE,
                   ),
                   api.PeerTransportStatus(
                     peerId: 'three',
                     selectedPath: api.PathKind.PATH_KIND_RELAY,
+                    selectedCandidate: api.PathCandidate(
+                      kind: api.PathKind.PATH_KIND_RELAY,
+                    )..ensureRtt().nanos = 17000000,
                     searchState: api
                         .TransportSearchState
                         .TRANSPORT_SEARCH_STATE_SEARCHING,

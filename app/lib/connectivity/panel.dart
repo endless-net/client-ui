@@ -456,7 +456,10 @@ class ConnectivityPanel extends StatelessWidget {
                 _linkStatus(context, 'Relay', s?.relayLink, c.fresh),
                 const Divider(),
                 _heading(context, 'Отправленные эндпоинты'),
-                Text(_serverStatus(c.fresh, s)),
+                Text(
+                  _serverStatus(c.fresh, s),
+                  key: const ValueKey('endpoint-presence'),
+                ),
                 if (c.fresh &&
                     s != null &&
                     s.endpointExchange.hasLastConfirmedAt())

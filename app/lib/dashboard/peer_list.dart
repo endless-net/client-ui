@@ -44,7 +44,6 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   final _peers = <api.Peer>[];
   final _expanded = <String>{};
   final _uiPings = <(String, String), String?>{};
-  final _pingCounts = <(String, String), ({int sent, int lost})>{};
   final _pendingPings = <(String, String)>{};
   final _inFlightPings = <(String, String)>{};
   int _pingRefresh = 0;
@@ -57,6 +56,27 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       left.activeProfileId == right.activeProfileId &&
       left.network.id == right.network.id &&
       left.metadata.instanceId == right.metadata.instanceId;
+
+  // A new telemetry timestamp does not revoke the confirmed peer directory.
+  // Transport attempts still use the exact snapshot below, independently.
+  bool get _hasCurrentPeerList {
+    final previous = _listSnapshot;
+    final current = widget.status;
+    return previous != null &&
+        _samePingScope(previous, current) &&
+        previous.accountId == current.accountId &&
+        previous.nodeId == current.nodeId &&
+        previous.agent.mapRevision == current.agent.mapRevision &&
+        previous.agent.targetMapRevision == current.agent.targetMapRevision &&
+        previous.agent.peerCount == current.agent.peerCount &&
+        previous.peerCount == current.peerCount &&
+        previous.agent.snapshotState == current.agent.snapshotState &&
+        previous.agent.connectionPaused == current.agent.connectionPaused &&
+        previous.connectionPhase == current.connectionPhase &&
+        previous.intent.desiredState == current.intent.desiredState &&
+        previous.intent.updatedAt == current.intent.updatedAt &&
+        previous.userDisconnected == current.userDisconnected;
+  }
 
   RemoteMachineActions? _remoteActions(api.Peer peer) {
     final client = widget.client;
@@ -82,7 +102,6 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           (peer.id, peer.overlayAddresses.first),
     };
     _uiPings.removeWhere((key, _) => !targets.contains(key));
-    _pingCounts.removeWhere((key, _) => !targets.contains(key));
     _pendingPings.retainAll(targets);
     final client = widget.client;
     if (targets.isEmpty || client is! SettingsClient) return;
@@ -142,10 +161,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     final scope = _pingScope;
     setState(() => _inFlightPings.add(target));
     String? ping;
-    var measured = false;
     try {
       ping = await widget.probePing(target.$2);
-      measured = true;
     } catch (error) {
       recordUiFailure('peers.ping', error);
     }
@@ -158,13 +175,6 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             peer.overlayAddresses.firstOrNull == target.$2,
       )) {
         _uiPings[target] = ping;
-        if (measured) {
-          final counts = _pingCounts[target] ?? (sent: 0, lost: 0);
-          _pingCounts[target] = (
-            sent: counts.sent + 1,
-            lost: counts.lost + (ping == null ? 1 : 0),
-          );
-        }
       }
     });
   }
@@ -181,7 +191,6 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     if (scopeChanged) {
       _pingScope++;
       _uiPings.clear();
-      _pingCounts.clear();
       _pendingPings.clear();
       _inFlightPings.clear();
     }
@@ -367,11 +376,11 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   tooltip: 'Измерить ICMP до выбранного устройства',
                 ),
                 DataColumn(
-                  label: Text('Потери ICMP'),
+                  label: Text('Потери проб'),
                   tooltip:
-                      'Доля ICMP-проверок без ответа и их число / всего проверок '
-                      'до устройства за время открытия таблицы. Включает смены Direct/Relay. '
-                      'Ошибки запуска проверки не учитываются.',
+                      'Таймауты / завершённые служебные проверки текущего пути до устройства. '
+                      'Источником служит Client, как и для RTT. При смене пути выборка сбрасывается. '
+                      'Это не счётчик потерь всего трафика или отдельного ICMP из UI.',
                 ),
                 DataColumn(label: Text('Адрес EndlessNet')),
                 DataColumn(label: Text('Полученные IP:порт')),
@@ -395,7 +404,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                     : Text(peer.overlayAddresses.join(', ')),
               ),
             ),
-        if (_loading)
+        if (_loading && !_hasCurrentPeerList)
           const LinearProgressIndicator()
         else if (_failed) ...[
           const Text('Не удалось получить список устройств сети.'),
@@ -407,7 +416,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           const Text('Вам пока недоступны другие устройства в этой сети.')
         else if (_nextPage.isNotEmpty)
           TextButton(
-            onPressed: () => _request(_nextPage),
+            onPressed: _loading ? null : () => _request(_nextPage),
             child: const Text('Показать ещё'),
           ),
       ],
@@ -428,6 +437,14 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     final path =
         observation?.selectedPath ??
         (freshPage ? peer.selectedPath : api.PathKind.PATH_KIND_UNSPECIFIED);
+    final selected =
+        observation != null &&
+            observation.hasSelectedCandidate() &&
+            observation.selectedCandidate.kind == path &&
+            (path == api.PathKind.PATH_KIND_DIRECT ||
+                path == api.PathKind.PATH_KIND_RELAY)
+        ? observation.selectedCandidate
+        : null;
     final expanded = _expanded.contains(peer.id);
     final name = peer.hostname.isEmpty ? peer.id : peer.hostname;
     final address = peer.overlayAddresses.firstOrNull;
@@ -469,7 +486,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         ),
         DataCell(
           Text(
-            !freshPage
+            !_hasCurrentPeerList
                 ? 'Неизвестно'
                 : peer.selectionReasonKey == 'client.transport.no_endpoint'
                 ? 'Офлайн'
@@ -490,11 +507,10 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   'Нет актуального эндпоинта',
                 _ => 'Не подтверждён',
               }),
-              if (freshPage &&
-                  path == api.PathKind.PATH_KIND_DIRECT &&
-                  peer.selectedPath == path &&
-                  peer.selectedEndpoint.isNotEmpty)
-                SelectableText('К ${peer.selectedEndpoint}'),
+              if (path == api.PathKind.PATH_KIND_DIRECT &&
+                  selected != null &&
+                  selected.endpoint.isNotEmpty)
+                SelectableText('К ${selected.endpoint}'),
               ?searchLabel,
               if (expanded)
                 DirectAttemptDetails(
@@ -511,7 +527,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             ],
           ),
         ),
-        DataCell(Text(_ping(peer, path))),
+        DataCell(Text(_ping(selected))),
         DataCell(Text(_protocol(observation, path))),
         DataCell(
           target == null
@@ -519,7 +535,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               : Tooltip(
                   message: 'Измерить пинг — $name',
                   child: TextButton(
-                    onPressed: !freshPage || _inFlightPings.contains(target)
+                    onPressed:
+                        !_hasCurrentPeerList || _inFlightPings.contains(target)
                         ? null
                         : () => _measurePeerPing(target),
                     child: Text(
@@ -532,7 +549,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   ),
                 ),
         ),
-        DataCell(Text(_packetLoss(target))),
+        DataCell(Text(_packetLoss(selected))),
         DataCell(
           SelectableText(
             peer.overlayAddresses.isEmpty
@@ -545,11 +562,16 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     );
   }
 
-  String _packetLoss((String, String)? target) {
-    final counts = _pingCounts[target];
-    if (counts == null) return '—';
-    final percent = (100 * counts.lost / counts.sent).toStringAsFixed(1);
-    return '$percent% (${counts.lost}/${counts.sent})';
+  String _packetLoss(api.PathCandidate? selected) {
+    if (selected == null || !selected.hasProbeStatistics()) {
+      return 'Нет замеров';
+    }
+    final stats = selected.probeStatistics;
+    final total = BigInt.parse(stats.completed.toStringUnsigned());
+    final lost = BigInt.parse(stats.timedOut.toStringUnsigned());
+    if (total == BigInt.zero || lost > total) return 'Нет замеров';
+    final tenths = (lost * BigInt.from(1000) + total ~/ BigInt.two) ~/ total;
+    return '${tenths ~/ BigInt.from(10)}.${tenths % BigInt.from(10)}% ($lost/$total)';
   }
 
   String _protocol(api.PeerTransportStatus? observation, api.PathKind path) {
@@ -568,20 +590,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     return '$engine ${observation.protocolVersion}';
   }
 
-  String _ping(api.Peer peer, api.PathKind path) {
-    if (path != peer.selectedPath ||
-        (path != api.PathKind.PATH_KIND_DIRECT &&
-            path != api.PathKind.PATH_KIND_RELAY)) {
-      return '—';
-    }
-    for (final candidate in peer.candidates) {
-      if (candidate.kind != path || !candidate.hasRtt()) continue;
-      if (path == api.PathKind.PATH_KIND_DIRECT &&
-          (peer.selectedEndpoint.isEmpty ||
-              candidate.endpoint != peer.selectedEndpoint)) {
-        continue;
-      }
-      final rtt = candidate.rtt;
+  String _ping(api.PathCandidate? selected) {
+    if (selected != null && selected.hasRtt()) {
+      final rtt = selected.rtt;
       final ms = rtt.seconds.toInt() * 1000 + (rtt.nanos / 1000000).round();
       return ms == 0 && rtt.nanos > 0 ? '<1 мс' : '$ms мс';
     }

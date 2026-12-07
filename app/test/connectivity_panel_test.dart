@@ -559,17 +559,32 @@ void main() {
         });
       await c.refresh();
       await tester.pump();
-      expect(find.text('Онлайн'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('endpoint-presence')))
+            .data,
+        'Онлайн',
+      );
       exchange
         ..acknowledged = false
         ..clearDispatchedAt();
       await c.refresh();
       await tester.pump();
-      expect(find.text('Онлайн'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('endpoint-presence')))
+            .data,
+        'Онлайн',
+      );
       exchange.mergeFromProto3Json({'dispatchedAt': '2026-11-29T10:04:00Z'});
       await c.refresh();
       await tester.pump();
-      expect(find.text('Онлайн'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('endpoint-presence')))
+            .data,
+        'Онлайн',
+      );
       exchange.mergeFromProto3Json({'expiresAt': '2020-01-01T00:00:00Z'});
       await c.refresh();
       await tester.pump();
