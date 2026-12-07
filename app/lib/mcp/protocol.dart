@@ -8,6 +8,7 @@ import '../client/correlation_journal.dart';
 import '../client/windows_pipe_config.dart';
 
 import 'recovery_log.dart';
+import 'rdp_tools.dart';
 
 typedef Json = Map<String, Object?>;
 typedef InvokeTool = Future<Json> Function(String name, Json arguments);
@@ -21,6 +22,7 @@ const _tools = {
   'connectivity_refresh': 'Refresh status through the app’s local Client API.',
   'connectivity_connect': 'Request Connect through the open app.',
   'connectivity_disconnect': 'Request Disconnect through the open app.',
+  ...rdpTools,
 };
 
 const _logArguments = {
@@ -194,18 +196,20 @@ final class UiMcpSession {
               {
                 'name': entry.key,
                 'description': entry.value,
-                'inputSchema': {
-                  'type': 'object',
-                  'properties': switch (entry.key) {
-                    'logs_read' => _logArguments,
-                    'client_logs_read' => _clientLogArguments,
-                    _ => {},
-                  },
-                  'additionalProperties': false,
-                },
+                'inputSchema': rdpTools.containsKey(entry.key)
+                    ? rdpSchema(entry.key)
+                    : {
+                        'type': 'object',
+                        'properties': switch (entry.key) {
+                          'logs_read' => _logArguments,
+                          'client_logs_read' => _clientLogArguments,
+                          _ => {},
+                        },
+                        'additionalProperties': false,
+                      },
                 'annotations': {
                   'readOnlyHint': !_isMutation(entry.key),
-                  'openWorldHint': false,
+                  'openWorldHint': rdpTools.containsKey(entry.key),
                 },
               },
           ],
@@ -225,9 +229,11 @@ final class UiMcpSession {
         _pending.add(id);
         try {
           final value = await invoke(name, arguments);
+          final image = name == 'rdp_screenshot' ? value.remove('image') : null;
           return result({
             'content': [
               {'type': 'text', 'text': jsonEncode(value)},
+              if (image is Json && !value.containsKey('error')) image,
             ],
             'structuredContent': value,
             if (value.containsKey('error')) 'isError': true,
@@ -243,9 +249,15 @@ final class UiMcpSession {
   }
 
   static bool _isMutation(String name) =>
-      name == 'connectivity_connect' || name == 'connectivity_disconnect';
+      name == 'connectivity_connect' ||
+      name == 'connectivity_disconnect' ||
+      (rdpTools.containsKey(name) &&
+          name != 'rdp_targets' &&
+          name != 'rdp_state' &&
+          name != 'rdp_screenshot');
 
   static bool _validArguments(String name, Json arguments) {
+    if (rdpTools.containsKey(name)) return validRdpArguments(name, arguments);
     if (name != 'logs_read' && name != 'client_logs_read') {
       return arguments.isEmpty;
     }

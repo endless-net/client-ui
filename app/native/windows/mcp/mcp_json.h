@@ -9,7 +9,9 @@
 #include <vector>
 
 namespace sd::mcp {
-constexpr size_t kFrameBytes = 256 * 1024;
+// PNG (up to 5 MiB) plus base64 and the bounded JSON-RPC envelope.
+constexpr size_t kFrameBytes = 8 * 1024 * 1024;
+constexpr size_t kRequestBytes = 256 * 1024;
 // Private IPC codec. Bounds apply while decoding, before any domain dispatch.
 struct Json {
   using Object = std::map<std::string, Json>;

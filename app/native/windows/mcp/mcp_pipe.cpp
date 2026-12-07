@@ -91,6 +91,7 @@ struct Broker::Impl {
     std::string id; std::unique_ptr<Handle> pipe; Handle stop; bool authorized = false;
     std::atomic<bool> closed{false}; FrameReservations frames;
     std::mutex outputMutex, closeMutex; std::condition_variable outputReady; std::deque<std::string> output;
+    size_t outputBytes = 0;
     AuthDenialDelivery denial;
     OwnedIoWorkers workers;
     void Stop() {
@@ -140,7 +141,9 @@ struct Broker::Impl {
     try {
       if (!PeerIdentity(c->pipe->get(), false, Wide(user), Wide(logon))) Fail();
       Lines lines;
-      auto frame = lines.Read(c->pipe->get(), c->stop.get(), 5000); const auto auth = Decode(frame);
+      auto frame = lines.Read(c->pipe->get(), c->stop.get(), 5000);
+      if (frame.size() + 1 > kRequestBytes) Fail();
+      const auto auth = Decode(frame);
       if (!ClientIdentity(c->pipe->get(), Wide(user), Wide(logon))) Fail();
       Push({"mcpChannelOpened", c->id, {}, user, logon}, c);
       const auto& object = auth.object(); const auto client = auth.at("clientId").string();
@@ -148,7 +151,9 @@ struct Broker::Impl {
           auth.at("ownerEpoch").string() != epoch || !CanonicalUuid(client) || auth.at("grantVersion").integer() < 1 || auth.at("secret").string().size() != 43) Fail();
       Push({"mcpFrame", c->id, frame, {}, {}}, c);
       for (;;) {
-        frame = lines.Read(c->pipe->get(), c->stop.get()); const auto value = Decode(frame);
+        frame = lines.Read(c->pipe->get(), c->stop.get());
+        if (frame.size() + 1 > kRequestBytes) Fail();
+        const auto value = Decode(frame);
         { std::lock_guard<std::mutex> lock(mutex);
           if (!c->authorized && value.object().size() == 2 && value.at("kind").string() == "authDeniedAcknowledged" &&
               value.at("version").integer() == 1 && c->denial.Acknowledge()) return;
@@ -161,7 +166,7 @@ struct Broker::Impl {
   void Write(const std::shared_ptr<Channel>& c) {
     try { for (;;) { std::string frame;
       { std::unique_lock<std::mutex> lock(c->outputMutex); c->outputReady.wait(lock, [&] { return c->closed || !c->output.empty(); });
-        if (c->closed) return; frame = std::move(c->output.front()); c->output.pop_front(); }
+        if (c->closed) return; frame = std::move(c->output.front()); c->output.pop_front(); c->outputBytes -= frame.size() + 1; }
       WriteLine(c->pipe->get(), c->stop.get(), frame);
     } } catch (...) { c->Stop(); }
   }
@@ -236,7 +241,7 @@ void Broker::Send(const std::string& id, const std::string& frame) {
       } }
     else if (kind != "mcp" || value.object().size() != 2) InvalidJson();
   }
-  { std::lock_guard<std::mutex> lock(c->outputMutex); if (c->closed || c->output.size() >= 16) { c->Stop(); Fail(); } c->output.push_back(frame); } c->outputReady.notify_one();
+  { std::lock_guard<std::mutex> lock(c->outputMutex); if (c->closed || c->output.size() >= 16 || frame.size() + 1 > kFrameBytes - c->outputBytes) { c->Stop(); Fail(); } c->output.push_back(frame); c->outputBytes += frame.size() + 1; } c->outputReady.notify_one();
 }
 void Broker::Close(const std::string& id) {
   if (!CanonicalUuid(id)) InvalidJson(); auto& s = *impl_; std::shared_ptr<Impl::Channel> c;

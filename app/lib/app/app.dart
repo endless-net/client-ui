@@ -23,6 +23,7 @@ import '../update/panel.dart';
 import '../mcp/protocol.dart';
 import '../mcp/recovery_log.dart';
 import '../mcp/windows_mcp.dart';
+import '../mcp/rdp_controller.dart';
 import 'launch_config.dart';
 import 'logs_screen.dart';
 import 'managed_settings_screen.dart';
@@ -62,6 +63,8 @@ class _MainAppState extends State<MainApp> {
   bool _updatesUnavailable = false;
   final _diagnostics = UiDiagnostics();
   WindowsMcp? _mcp;
+  RdpMcpController? _rdpMcp;
+  UiSession? _rdpSession;
   String? _lastConnectivity;
   String? _lastEnrollment;
   bool _sessionInitialized = false;
@@ -70,7 +73,12 @@ class _MainAppState extends State<MainApp> {
   void initState() {
     super.initState();
     UiDiagnostics.active = _diagnostics;
-    if (Platform.isWindows) _mcp = WindowsMcp(_invokeMcp)..restore();
+    if (Platform.isWindows) {
+      _mcp = WindowsMcp(
+        _invokeMcp,
+        onDisconnect: (active) => _rdpMcp?.revoke(active),
+      )..restore();
+    }
     if (widget.openRecoveryLog case final open?) {
       unawaited(_diagnostics.recovery.open(open));
     }
@@ -194,6 +202,8 @@ class _MainAppState extends State<MainApp> {
       return;
     }
     _reconnecting = true;
+    _rdpMcp?.dispose();
+    _rdpSession = null;
     _diagnostics.record('app', 'reconnecting');
     ++_epoch;
     setState(() {});
@@ -224,6 +234,7 @@ class _MainAppState extends State<MainApp> {
 
   Future<AppExitResponse> _shutdown() async {
     _closing = true;
+    _rdpMcp?.dispose();
     _retryTimer?.cancel();
     _mcp?.stop();
     ++_epoch;
@@ -252,6 +263,7 @@ class _MainAppState extends State<MainApp> {
 
   @override
   void dispose() {
+    _rdpMcp?.dispose();
     ++_epoch;
     _closing = true;
     _retryTimer?.cancel();
@@ -427,6 +439,33 @@ class _MainAppState extends State<MainApp> {
     }
     if (name == 'logs_read') return _diagnostics.read(arguments);
     if (!ready) return {'error': 'clientSessionUnavailable'};
+    if (name.startsWith('rdp_')) {
+      final client = session.remoteClient;
+      if (client == null ||
+          ((name == 'rdp_prepare' || name == 'rdp_start') &&
+              !session.connectivity.remoteProtocols.contains(
+                api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+              ))) {
+        return {'error': 'rdpUnavailable'};
+      }
+      if (_rdpSession != session) {
+        _rdpMcp?.dispose();
+        _rdpSession = session;
+        _rdpMcp = RdpMcpController(
+          client,
+          session.peers,
+          session.config.rpcTimeout,
+          admitted: () =>
+              mounted &&
+              !_closing &&
+              !_reconnecting &&
+              _session == session &&
+              !session.closed,
+          currentStatus: () => session.connectivity.snapshot,
+        );
+      }
+      return _rdpMcp!.invoke(name, arguments, authorized);
+    }
     if (name == 'client_logs_read') {
       try {
         final response = await session.recentClientLogs(
@@ -504,6 +543,9 @@ class _MainAppState extends State<MainApp> {
                   const Text(
                     'Разрешение открывает чтение состояния и журналов UI и службы Client, '
                     'обновление статуса службы, подключение и отключение. '
+                    'Также разрешены запуск RDP с TOTP и входом Windows, '
+                    'получение изображения удалённого экрана и управление мышью и клавиатурой. '
+                    'Отзыв или замена разрешения останавливает RDP-сеансы MCP. '
                     'Разрешение сохраняется после перезапуска Windows и действует '
                     'до отзыва или замены. Для работы MCP нужен открытый Client UI.',
                   ),

@@ -33,6 +33,7 @@ final class RdpDesktop extends ChangeNotifier {
       _active = false,
       _decoding = false;
   ui.Image? image;
+  bool get active => _active && !_closed;
   void open(Stream<Uint8List> input) {
     _incoming = input.listen(
       (bytes) {

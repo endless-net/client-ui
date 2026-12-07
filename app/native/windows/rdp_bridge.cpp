@@ -294,6 +294,9 @@ bool pump(Session *s, freerdp *instance) {
     if (e.mouse) {
       if (!freerdp_input_send_mouse_event(c->input, e.flags, e.x, e.y))
         return false;
+    } else if (e.y == 1) {
+      if (!freerdp_input_send_unicode_keyboard_event(c->input, e.flags, e.x))
+        return false;
     } else if (!freerdp_input_send_keyboard_event(c->input, e.flags,
                                                   static_cast<UINT8>(e.x)))
       return false;
@@ -409,7 +412,7 @@ EN_RDP int en_rdp_frame(Session *s, uint8_t *pixels, int capacity, int *width,
 }
 EN_RDP int en_rdp_input(Session *s, int mouse, int flags, int x, int y) {
   if (!s || flags < 0 || flags > 65535 || x < 0 || y < 0 || x > 65535 ||
-      y > 65535 || (!mouse && x > 255))
+      y > 65535 || (!mouse && (y > 1 || (y == 0 && x > 255))))
     return 0;
   std::lock_guard lock(s->mu);
   if (s->closed || s->phase != desktop || s->inputs.size() >= 1024)

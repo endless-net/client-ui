@@ -47,10 +47,19 @@ Future<api.RemoteAccessSnapshot> requestRemoteClose(
   }
 }
 
-/// This object belongs to a single mounted widget. Only its heartbeat timer
-/// may answer a pending probe. No mouse activity or connection timer substitutes for it.
+/// This object belongs to one mounted widget or authorized MCP attempt. Only
+/// its admitted heartbeat timer may answer a pending probe. Mouse activity and
+/// connection timers do not substitute for the owner's presence.
 final class ViewChannel {
-  ViewChannel(this.rpc, this.view, this.initial, this.onState, this.onClosed);
+  ViewChannel(
+    this.rpc,
+    this.view,
+    this.initial,
+    this.onState,
+    this.onClosed, {
+    this.admitted,
+  });
+  final bool Function()? admitted;
   final RemoteAccessRequests rpc;
   final api.RemoteAccessView view;
   final api.RemoteAccessSnapshot initial;
@@ -124,6 +133,10 @@ final class ViewChannel {
   }
 
   void heartbeat() {
+    if (admitted?.call() == false) {
+      close();
+      return;
+    }
     final probe = _probe;
     if (_closed || _loginFailed || probe == null) return;
     _probe = null;
@@ -131,6 +144,10 @@ final class ViewChannel {
   }
 
   void _receive(api.OpenRemoteAccessStreamResponse frame) {
+    if (admitted?.call() == false) {
+      close();
+      return;
+    }
     if (_closed) return;
     switch (frame.whichFrame()) {
       case api.OpenRemoteAccessStreamResponse_Frame.presenceProbe:
@@ -183,6 +200,10 @@ final class ViewChannel {
   }
 
   void write(List<int> data) {
+    if (admitted?.call() == false) {
+      close();
+      return;
+    }
     if (_closed || !_ready || _loginFailed) {
       throw StateError('remote stream unavailable');
     }

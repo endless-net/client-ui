@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:endlessnet_client_ui/mcp/protocol.dart';
+import 'package:endlessnet_client_ui/mcp/rdp_tools.dart';
 import 'package:endlessnet_client_ui/mcp/recovery_log.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -110,6 +111,7 @@ void main() {
         'connectivity_refresh',
         'connectivity_connect',
         'connectivity_disconnect',
+        ...rdpTools.keys,
       ]);
 
       for (final (name, args) in [
