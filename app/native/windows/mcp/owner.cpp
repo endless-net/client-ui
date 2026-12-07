@@ -1,5 +1,6 @@
 #include "mcp_pipe.h"
 #include "mcp_boundary.h"
+#include "../../../../packaging/windows/update_lifecycle.h"
 
 #include <bcrypt.h>
 #include <wincrypt.h>
@@ -112,7 +113,13 @@ std::string events;
 }
 
 extern "C" __declspec(dllexport) int en_mcp_stdio(const char* client_id) {
-  return sd::mcp::RunStdio(client_id);
+  if (!update_lifecycle::SamePath(update_lifecycle::ModulePath(),
+      update_lifecycle::InstallDirectory() + L"\\endlessnet_client_ui.exe")) return sd::mcp::RunStdio(client_id);
+  return sd::mcp::RunStdio(client_id, [last = ULONGLONG{0}, stopping = false]() mutable {
+    const auto now = GetTickCount64();
+    if (now - last >= 500) { last = now; stopping = update_lifecycle::StopRequested(); }
+    return stopping;
+  });
 }
 
 extern "C" __declspec(dllexport) void en_mcp_stop() {

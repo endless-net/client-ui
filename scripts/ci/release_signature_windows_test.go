@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,9 +13,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWindowsUpdateProof(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
 	dir := t.TempDir()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -37,11 +41,11 @@ func TestWindowsUpdateProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir, "release-verify.exe")
-	build := exec.Command("go", "build", "-ldflags", "-X main.publicKeyHex="+pin, "-o", exe, "../releaseverify")
+	build := exec.CommandContext(ctx, "go", "build", "-ldflags", "-X main.publicKeyHex="+pin, "-o", exe, "../releaseverify")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v", output, err)
 	}
-	check := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "../tests/check-windows-update-proof.ps1", "-Fixture", dir)
+	check := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "../tests/check-windows-update-proof.ps1", "-Fixture", dir)
 	if output, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v", output, err)
 	}

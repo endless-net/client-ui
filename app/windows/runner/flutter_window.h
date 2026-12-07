@@ -7,7 +7,6 @@
 
 #include <memory>
 
-#include "hidden_window_duration.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -28,7 +27,6 @@ class FlutterWindow : public Win32Window {
   bool EnsureTrayIcon(HWND window);
   void ShowTrayMenu(HWND window, POINT position);
   void RestoreFromTray(HWND window);
-  int64_t HiddenMilliseconds(HWND window);
 
   // The project to run.
   flutter::DartProject project_;
@@ -37,7 +35,6 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   NOTIFYICONDATAW tray_icon_{};
   UINT taskbar_created_message_ = 0;
-  HiddenWindowDuration hidden_duration_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

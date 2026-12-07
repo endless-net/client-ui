@@ -4,6 +4,7 @@
 
 #include "flutter_window.h"
 #include "utils.h"
+#include "../../../packaging/windows/update_lifecycle.h"
 
 extern "C" __declspec(dllimport) int en_mcp_stdio(const char* client_id);
 
@@ -17,6 +18,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       return 2;
     }
     return en_mcp_stdio(command_line_arguments[2].c_str());
+  }
+  std::unique_ptr<update_lifecycle::Instance> instance_guard;
+  if (update_lifecycle::SamePath(update_lifecycle::ModulePath(),
+      update_lifecycle::InstallDirectory() + L"\\endlessnet_client_ui.exe")) {
+    if (update_lifecycle::StopRequested()) return 0;
+    instance_guard = std::make_unique<update_lifecycle::Instance>(L"Local\\EndlessNet.ClientUI.Window.v1");
+    if (!instance_guard->valid()) return ERROR_ACCESS_DENIED;
+    if (instance_guard->exists()) {
+      const auto window = FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"EndlessNet");
+      if (window) { ShowWindow(window, SW_RESTORE); SetForegroundWindow(window); }
+      return 0;
+    }
   }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.

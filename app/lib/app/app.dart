@@ -103,14 +103,7 @@ class _MainAppState extends State<MainApp> {
       }
       setState(() => _updates = updates);
       updates.addListener(_observeUpdates);
-      _syncWindowsUpdateTarget();
-      updates.start(
-        targetIsCurrent: () =>
-            mounted &&
-            !_closing &&
-            !_reconnecting &&
-            (_session?.connectivity.fresh ?? false),
-      );
+      updates.start();
     } catch (error) {
       _diagnostics.record(
         'updates',
@@ -314,20 +307,7 @@ class _MainAppState extends State<MainApp> {
     'uncertain': session.enrollment.uncertain,
   };
 
-  void _syncWindowsUpdateTarget() {
-    final connection = _session?.connectivity;
-    if (connection == null || !connection.fresh) return;
-    final status = connection.snapshot;
-    if (status == null) return;
-    _updates?.selectTarget(
-      status.activeProfileId,
-      status.accountId,
-      status.windowsUpdatePolicy.targetTag,
-    );
-  }
-
   void _observeConnectivity() {
-    _syncWindowsUpdateTarget();
     final session = _session!;
     final controller = session.connectivity;
     final failure = controller.readFailure;

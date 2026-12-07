@@ -29,5 +29,5 @@ std::optional<Json> ReadGrant(const std::filesystem::path& userRoot);
 void WriteGrant(const std::filesystem::path& userRoot, const Json& grant);
 std::vector<uint8_t> UnprotectGrant(const std::vector<uint8_t>& cipher,
                                     const std::string& purpose);
-int RunStdio(const std::string& clientId);
+int RunStdio(const std::string& clientId, std::function<bool()> stopRequested = {});
 }  // namespace sd::mcp

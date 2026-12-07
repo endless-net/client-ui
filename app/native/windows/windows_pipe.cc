@@ -5,6 +5,11 @@
 #include <sddl.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include "../../../packaging/windows/update_lifecycle.h"
+
+extern "C" __declspec(dllexport) BOOL en_update_worker_active() {
+  return update_lifecycle::WorkerActiveAt(update_lifecycle::DataDirectory()) ? TRUE : FALSE;
+}
 
 extern "C" __declspec(dllexport) BOOL en_ui_program_data(wchar_t* output, DWORD capacity) {
   PWSTR folder = nullptr;

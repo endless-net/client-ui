@@ -50,6 +50,11 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $UIBundle 'install-update.ps1'))) { throw 'Missing Windows update entrypoint' }
     $bundle = Join-Path $work 'ui'
     Copy-Item -LiteralPath $UIBundle -Destination $bundle -Recurse
+    Push-Location (Join-Path $repo 'app')
+    try {
+        & dart compile exe tool/windows_update_agent.dart -o (Join-Path $bundle 'endlessnet_update_agent.exe')
+        if ($LASTEXITCODE) { throw 'Background update agent compilation failed' }
+    } finally { Pop-Location }
     if (-not (Test-Path -LiteralPath (Join-Path $bundle 'msvcp140.dll'))) {
         if (-not $CrtDirectory) {
             $where = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -93,11 +98,16 @@ try {
     if ($LASTEXITCODE) { throw 'Native installer configure failed' }
     & cmake --build (Join-Path $work 'native') --config Release
     if ($LASTEXITCODE) { throw 'Native installer build failed' }
+    & ctest --test-dir (Join-Path $work 'native') -C Release --output-on-failure
+    if ($LASTEXITCODE) { throw 'Native update lifecycle checks failed' }
+    & go -C $repo test -short ./scripts/installer -run '^TestWindowsUpdateRetryPolicy$' -count=1
+    if ($LASTEXITCODE) { throw 'Windows update retry/recovery policy checks failed' }
     if ($env:WINDOWS_UPDATE_PUBLIC_KEY -cnotmatch '^[0-9a-f]{64}$') { throw 'Expected Ed25519 public key in WINDOWS_UPDATE_PUBLIC_KEY' }
     & go -C $repo build -trimpath -ldflags "-X main.publicKeyHex=$env:WINDOWS_UPDATE_PUBLIC_KEY" -o (Join-Path $bundle 'release-verify.exe') ./scripts/releaseverify
     if ($LASTEXITCODE) { throw 'Cannot build release verifier' }
     $actions = Join-Path $work 'native/Release/endlessnet_installer_actions.dll'
     Copy-Item -LiteralPath (Join-Path $work 'native/Release/endlessnet_updater.exe') -Destination $bundle
+    Copy-Item -LiteralPath (Join-Path $work 'native/Release/endlessnet_update_launcher.exe') -Destination $bundle
     if ($Sign) {
         if (-not $CertificateThumbprint) { throw 'CertificateThumbprint is required for signing' }
         & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 (Join-Path $bundle 'endlessnet_client_ui.exe')

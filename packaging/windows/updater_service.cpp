@@ -10,12 +10,14 @@ bool Digits(const std::wstring& text, size_t maximum) {
 }
 
 DWORD Launch(DWORD argc, wchar_t** argv) {
-  if (argc != 3) return ERROR_INVALID_PARAMETER;
-  const std::wstring version(argv[1]), operation(argv[2]);
+  if (argc != 4 && argc != 5) return ERROR_INVALID_PARAMETER;
+  if (argc == 5 && std::wstring(argv[4]) != L"confirm" && std::wstring(argv[4]) != L"recover") return ERROR_INVALID_PARAMETER;
+  const std::wstring version(argv[1]), operation(argv[2]), context(argv[3]);
   const auto separator = version.find(L'.', 2);
   if (version.rfind(L"0.", 0) != 0 || separator == std::wstring::npos ||
       !Digits(version.substr(2, separator - 2), 3) || !Digits(version.substr(separator + 1), 5) ||
-      operation.size() != 32 || operation.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) {
+      operation.size() != 32 || operation.find_first_not_of(L"0123456789abcdef") != std::wstring::npos ||
+      context.size() != 64 || context.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) {
     return ERROR_INVALID_PARAMETER;
   }
   wchar_t module[32768]{}, system[MAX_PATH]{};
@@ -28,7 +30,8 @@ DWORD Launch(DWORD argc, wchar_t** argv) {
   const auto worker = image.substr(0, image.find_last_of(L'\\') + 1) + L"update-worker.ps1";
   const auto powershell = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
   auto command = L"\"" + powershell + L"\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""
-      + worker + L"\" -Version " + version + L" -Operation " + operation;
+      + worker + L"\" -Version " + version + L" -Operation " + operation + L" -Context " + context;
+  if (argc == 5) command += std::wstring(argv[4]) == L"confirm" ? L" -Confirm" : L" -Recover";
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION child{};

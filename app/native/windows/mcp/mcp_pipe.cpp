@@ -339,7 +339,7 @@ std::vector<uint8_t> UnprotectGrant(const std::vector<uint8_t>& cipher,
                           CRYPTPROTECT_UI_FORBIDDEN, &secret.data)) Fail();
   return std::vector<uint8_t>(secret.data.pbData, secret.data.pbData + secret.data.cbData);
 }
-int RunStdio(const std::string& clientId) {
+int RunStdio(const std::string& clientId, std::function<bool()> stopRequested) {
   if (!CanonicalUuid(clientId)) return 2;
   int failure = 20;
   try {
@@ -427,6 +427,7 @@ int RunStdio(const std::string& clientId) {
         catch (...) { finish(WaitForSingleObject(stop.get(), 0) == WAIT_OBJECT_0 ? 0 : 23); }
       });
       while (WaitForSingleObject(stop.get(), 0) != WAIT_OBJECT_0) {
+        if (stopRequested && stopRequested()) { finish(0); break; }
         // One worker owns the pipe. Peek does not consume partial frames.
         if (bridge.connected()) {
           DWORD available = 0;
@@ -439,6 +440,7 @@ int RunStdio(const std::string& clientId) {
           if (input.empty()) {
             bridge.Park();
             if (bridge.connected()) inputReady.wait_for(lock, std::chrono::milliseconds(25));
+            else if (stopRequested) inputReady.wait_for(lock, std::chrono::milliseconds(500));
             else inputReady.wait(lock, [&] { return !input.empty() || WaitForSingleObject(stop.get(), 0) == WAIT_OBJECT_0; });
           }
           if (!input.empty()) { frame = input.Pop(); }

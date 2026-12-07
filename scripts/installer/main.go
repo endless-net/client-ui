@@ -40,7 +40,7 @@ var settingPattern = regexp.MustCompile("^ENDLESSNET_CLIENT_[A-Z0-9_]+$")
 var decimal = regexp.MustCompile("^[0-9]+$")
 
 var payload = []string{"client.exe", "endlessnet.exe", "wintun.dll", "WINTUN-LICENSE.txt", "wireguard.dll", "WIREGUARD-NT-LICENSE.txt"}
-var uiPayload = []string{"endlessnet_client_ui.exe", "endlessnet_updater.exe", "release-verify.exe", "install-update.ps1", "release-signature.ps1", "update-worker.ps1"}
+var uiPayload = []string{"endlessnet_client_ui.exe", "endlessnet_updater.exe", "endlessnet_update_agent.exe", "endlessnet_update_launcher.exe", "release-verify.exe", "install-update.ps1", "release-signature.ps1", "update-worker.ps1", "update-policy.ps1"}
 
 func uuidText(b []byte) string {
 	value := hex.EncodeToString(b)
@@ -358,6 +358,8 @@ func (o renderOptions) render() error {
 			id = "ClientExe"
 		case "endlessnet_client_ui.exe":
 			id = "UiExe"
+		case "endlessnet_update_launcher.exe":
+			id = "UpdateLauncherExe"
 		case "endlessnet.exe":
 			if !isUI {
 				id = "CliExe"
@@ -369,7 +371,7 @@ func (o renderOptions) render() error {
 			node.add("ServiceInstall", "Id", "ClientService", "Name", "endlessnet-client", "DisplayName", "EndlessNet Client", "Type", "ownProcess", "Start", "auto", "ErrorControl", "normal", "Account", "LocalSystem", "Arguments", "installed-run")
 			node.add("ServiceControl", "Id", "ClientControl", "Name", "endlessnet-client", "Start", "install", "Stop", "both", "Remove", "uninstall", "Wait", "yes")
 		case "endlessnet_updater.exe":
-			node.add("ServiceInstall", "Id", "UpdateService", "Name", "endlessnet-updater", "DisplayName", "EndlessNet Updater", "Type", "ownProcess", "Start", "demand", "ErrorControl", "normal", "Account", "LocalSystem").add("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;IU)")
+			node.add("ServiceInstall", "Id", "UpdateService", "Name", "endlessnet-updater", "DisplayName", "EndlessNet Updater", "Type", "ownProcess", "Start", "demand", "ErrorControl", "normal", "Account", "LocalSystem").add("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;[ENDLESSNET_OWNER_SID])")
 			node.add("ServiceControl", "Id", "UpdateControl", "Name", "endlessnet-updater", "Stop", "both", "Remove", "uninstall", "Wait", "yes")
 		case "endlessnet.exe":
 			node.add("Environment", "Id", "CliPath", "Name", "PATH", "Value", "[AppRoot]", "Action", "set", "Part", "last", "System", "yes")
@@ -417,6 +419,23 @@ func (o renderOptions) render() error {
 	sequence.add("Custom", "Action", "PrepareMachine", "After", "CostFinalize", "Condition", "NOT REMOVE")
 	sequence.add("WriteRegistryValues", "Sequence", "5810")
 	sequence.add("Custom", "Action", "InitializeState", "After", "WriteRegistryValues", "Condition", "NOT Installed AND NOT ENDLESSNET_EXISTING_INSTALLATION AND NOT REMOVE")
+	if isUI {
+		for _, action := range []struct{ id, command, phase, result string }{
+			{"RegisterUpdateTasksRollback", "--unregister", "rollback", "ignore"},
+			{"RegisterUpdateTasks", "--register", "deferred", "check"},
+			{"RemoveUpdateTasksRollback", "--register", "rollback", "ignore"},
+			{"RemoveUpdateTasks", "--unregister", "deferred", "check"},
+			{"StartUpdateTasks", "--start", "commit", "ignore"},
+		} {
+			pkg.add("CustomAction", "Id", action.id, "FileRef", "UpdateLauncherExe", "ExeCommand", action.command,
+				"Execute", action.phase, "Impersonate", "no", "Return", action.result)
+		}
+		sequence.add("Custom", "Action", "RegisterUpdateTasksRollback", "After", "WriteRegistryValues", "Condition", "NOT REMOVE")
+		sequence.add("Custom", "Action", "RegisterUpdateTasks", "After", "RegisterUpdateTasksRollback", "Condition", "NOT REMOVE")
+		sequence.add("Custom", "Action", "StartUpdateTasks", "After", "RegisterUpdateTasks", "Condition", "NOT REMOVE")
+		sequence.add("Custom", "Action", "RemoveUpdateTasksRollback", "Before", "RemoveUpdateTasks", "Condition", "REMOVE=\"ALL\"")
+		sequence.add("Custom", "Action", "RemoveUpdateTasks", "Before", "RemoveFiles", "Condition", "REMOVE=\"ALL\"")
+	}
 	return writeWiX(filepath.Join(o.output, filename), root)
 }
 

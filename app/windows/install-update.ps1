@@ -1,6 +1,8 @@
 param(
-    [ValidateSet('Info','Request')][string]$Mode = 'Info',
-    [string]$Version
+    [ValidateSet('Info','Request','Confirm','Recover','Boot')][string]$Mode = 'Info',
+    [string]$Version,
+    [string]$Context,
+    [string]$Operation
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -10,25 +12,25 @@ try {
         Write-Output (@($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart) -join '.')
         exit 0
     }
-    if ($Version -cnotmatch '^0\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') { throw 'Invalid version' }
-    $operation = [guid]::NewGuid().ToString('N')
-    $reply = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'EndlessNet\Client\updates\status.json'
-    & (Join-Path ([Environment]::SystemDirectory) 'sc.exe') start endlessnet-updater $Version $operation | Out-Null
-    if ($LASTEXITCODE) { throw 'Cannot request service' }
-    $elapsed = [Diagnostics.Stopwatch]::StartNew()
-    $accepted = $false
-    while ($elapsed.Elapsed.TotalMinutes -lt 20) {
-        if (Test-Path -LiteralPath $reply) {
-            try { $status = Get-Content -LiteralPath $reply -Raw | ConvertFrom-Json }
-            catch { $status = $null }
-            if ($status -and $status.operation -ceq $operation) {
-                $accepted = $true
-                if ($null -ne $status.exit_code) { exit ([int]$status.exit_code) }
-            }
-        }
-        if (-not $accepted -and $elapsed.Elapsed.TotalSeconds -gt 10) { throw 'Update request not accepted' }
-        Start-Sleep -Milliseconds 500
+    if ($Mode -eq 'Boot') {
+        . (Join-Path $PSScriptRoot 'update-policy.ps1')
+        Write-Output (Get-UpdateBootId)
+        exit 0
     }
+    if ($Version -cnotmatch '^0\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$') { throw 'Invalid version' }
+    if ($Context -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid update context' }
+    $service = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
+    if ($Mode -eq 'Request') {
+        $Operation = [guid]::NewGuid().ToString('N')
+        & $service start endlessnet-updater $Version $Operation $Context | Out-Null
+    } else {
+        if ($Operation -cnotmatch '^[0-9a-f]{32}$') { throw 'Invalid operation' }
+        $action = if ($Mode -eq 'Confirm') { 'confirm' } else { 'recover' }
+        & $service start endlessnet-updater $Version $Operation $Context $action | Out-Null
+    }
+    if ($LASTEXITCODE) { throw 'Cannot request service' }
+    Write-Output $Operation
+    exit 0
 } catch {
     exit 1
 }
