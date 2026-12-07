@@ -371,7 +371,9 @@ func (o renderOptions) render() error {
 			node.add("ServiceInstall", "Id", "ClientService", "Name", "endlessnet-client", "DisplayName", "EndlessNet Client", "Type", "ownProcess", "Start", "auto", "ErrorControl", "normal", "Account", "LocalSystem", "Arguments", "installed-run")
 			node.add("ServiceControl", "Id", "ClientControl", "Name", "endlessnet-client", "Start", "install", "Stop", "both", "Remove", "uninstall", "Wait", "yes")
 		case "endlessnet_updater.exe":
-			node.add("ServiceInstall", "Id", "UpdateService", "Name", "endlessnet-updater", "DisplayName", "EndlessNet Updater", "Type", "ownProcess", "Start", "demand", "ErrorControl", "normal", "Account", "LocalSystem").add("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;[ENDLESSNET_OWNER_SID])")
+			// MsiLockPermissionsEx does not expand MSI properties. The SYSTEM
+			// registration action adds the validated installation owner later.
+			node.add("ServiceInstall", "Id", "UpdateService", "Name", "endlessnet-updater", "DisplayName", "EndlessNet Updater", "Type", "ownProcess", "Start", "demand", "ErrorControl", "normal", "Account", "LocalSystem").add("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)")
 			node.add("ServiceControl", "Id", "UpdateControl", "Name", "endlessnet-updater", "Stop", "both", "Remove", "uninstall", "Wait", "yes")
 		case "endlessnet.exe":
 			node.add("Environment", "Id", "CliPath", "Name", "PATH", "Value", "[AppRoot]", "Action", "set", "Part", "last", "System", "yes")

@@ -119,6 +119,18 @@ func TestWiXTransactions(t *testing.T) {
 			if err := xml.Unmarshal(data, &tree); err != nil {
 				t.Fatal(err)
 			}
+			var checkSDDL func(node)
+			checkSDDL = func(n node) {
+				// SDDLText is FormattedSDDLText, not MSI Formatted: property
+				// references remain literal and cause installer error 1943.
+				if n.XMLName.Local == "PermissionEx" && strings.ContainsAny(n.attr("Sddl"), "[]") {
+					t.Fatalf("MSI properties are unsupported in PermissionEx SDDL: %s", n.attr("Sddl"))
+				}
+				for _, child := range n.Children {
+					checkSDDL(child)
+				}
+			}
+			checkSDDL(tree)
 			expect := func(tag, key, value, attr, want string) {
 				t.Helper()
 				found := tree.find(tag, key, value)
@@ -150,7 +162,10 @@ func TestWiXTransactions(t *testing.T) {
 				expect("CustomAction", "Id", "RegisterUpdateTasksRollback", "Execute", "rollback")
 				expect("CustomAction", "Id", "RemoveUpdateTasksRollback", "Execute", "rollback")
 				expect("ServiceInstall", "Id", "UpdateService", "Start", "demand")
-				expect("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;[ENDLESSNET_OWNER_SID])", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;[ENDLESSNET_OWNER_SID])")
+				expect("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)")
+				expect("WriteRegistryValues", "", "", "Sequence", "5810")
+				expect("Custom", "Action", "RegisterUpdateTasksRollback", "After", "WriteRegistryValues")
+				expect("Custom", "Action", "RegisterUpdateTasks", "After", "RegisterUpdateTasksRollback")
 				expect("Shortcut", "Id", "StartupShortcut", "Icon", "EndlessNetIcon")
 				expect("Custom", "Action", "InitializeState", "After", "WriteRegistryValues")
 				expect("Component", "Guid", uuid5(code, "machine-id"), "NeverOverwrite", "yes")

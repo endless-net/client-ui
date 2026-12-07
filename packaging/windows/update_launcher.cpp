@@ -50,6 +50,38 @@ std::wstring TaskXml(const std::wstring& owner, bool agent) {
 std::wstring TaskSecurity(const std::wstring& owner) {
   return L"O:SYG:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;" + owner + L")";
 }
+std::wstring UpdateServiceSecurity(const std::wstring& owner) {
+  PSID sid = nullptr;
+  if (!ConvertStringSidToSidW(owner.c_str(), &sid)) return {};
+  PWSTR canonical = nullptr;
+  const bool valid = IsValidSid(sid) && ConvertSidToStringSidW(sid, &canonical);
+  const bool exact = valid && owner == canonical;
+  if (canonical) LocalFree(canonical);
+  LocalFree(sid);
+  if (!exact) return {};
+  return L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;" + owner + L")";
+}
+HRESULT ConfigureUpdateServiceAccess(const std::wstring& owner) {
+  if (!update_lifecycle::CurrentIsSystem()) return E_ACCESSDENIED;
+  const auto sddl = UpdateServiceSecurity(owner);
+  if (sddl.empty()) return E_INVALIDARG;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr))
+    return HRESULT_FROM_WIN32(GetLastError());
+  const auto manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  DWORD error = manager ? ERROR_SUCCESS : GetLastError();
+  if (manager) {
+    const auto service = OpenServiceW(manager, L"endlessnet-updater", WRITE_DAC);
+    error = service ? ERROR_SUCCESS : GetLastError();
+    if (service) {
+      if (!SetServiceObjectSecurity(service, DACL_SECURITY_INFORMATION, descriptor)) error = GetLastError();
+      CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+  }
+  LocalFree(descriptor);
+  return HRESULT_FROM_WIN32(error);
+}
 bool TrustedTaskFolder(const std::wstring& text, const std::wstring& owner) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   PSID system = nullptr, administrators = nullptr, user = nullptr;
@@ -152,6 +184,9 @@ HRESULT Tasks(const std::wstring& mode) {
     // Leave a nonempty folder intact rather than removing other registrations.
     root->DeleteFolder(Text(L"EndlessNet"), 0);
   }
+  // Deferred SYSTEM registration runs after InstallServices/WriteRegistryValues.
+  // Resolve the protected owner SID here, never in MsiLockPermissionsEx text.
+  if (mode == L"--register") return ConfigureUpdateServiceAccess(owner);
   return deferred ? S_FALSE : S_OK;
 }
 

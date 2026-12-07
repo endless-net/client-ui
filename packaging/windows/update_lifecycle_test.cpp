@@ -19,6 +19,35 @@ std::wstring UserSid(HANDLE token) {
   Require(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &value) != FALSE, "token SID");
   const std::wstring result(value); LocalFree(value); return result;
 }
+void ValidateServiceSecurity(const std::wstring& owner) {
+  for (const auto* invalid : {L"", L"[ENDLESSNET_OWNER_SID]", L"WD", L"S-1-5-21-1)(A;;GA;;;WD"})
+    Require(UpdateServiceSecurity(invalid).empty(), "invalid/noncanonical owner rejected before building SDDL");
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  Require(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;[ENDLESSNET_OWNER_SID])",
+      SDDL_REVISION_1, &descriptor, nullptr), "regression: literal MSI property is not valid SDDL");
+  const auto sddl = UpdateServiceSecurity(owner);
+  Require(!sddl.empty() && ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr), "resolved service SDDL accepted by Windows");
+  PACL acl = nullptr; BOOL present = FALSE, defaulted = FALSE;
+  SECURITY_DESCRIPTOR_CONTROL control{}; DWORD revision = 0;
+  Require(GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED),
+      "updater service DACL is protected");
+  Require(GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted) && present && acl && acl->AceCount == 3,
+      "only SYSTEM, Administrators and installation owner may access updater");
+  const std::wstring trustees[] = {L"S-1-5-18", L"S-1-5-32-544", owner};
+  for (DWORD i = 0; i < 3; ++i) {
+    ACCESS_ALLOWED_ACE* ace = nullptr; PSID expected = nullptr;
+    Require(GetAce(acl, i, reinterpret_cast<void**>(&ace)) && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE,
+        "service allow ACE");
+    Require(ConvertStringSidToSidW(trustees[i].c_str(), &expected) && EqualSid(expected, &ace->SidStart),
+        "service trustee must be exact protected owner or system administrator");
+    LocalFree(expected);
+    Require(ace->Mask == (i == 2 ? SERVICE_QUERY_STATUS | SERVICE_START : GENERIC_ALL),
+        "owner can only start/query updater, not change config or DACL");
+  }
+  LocalFree(descriptor);
+}
 void ValidateTask(ITaskService* service, const std::wstring& owner, bool agent) {
   ComPtr<ITaskDefinition> definition;
   Require(SUCCEEDED(service->NewTask(0, &definition)), "new in-memory task");
@@ -103,6 +132,7 @@ int wmain() {
   HANDLE token = nullptr;
   Require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) != FALSE, "open token");
   const auto owner = UserSid(token);
+  ValidateServiceSecurity(owner);
   Require(TrustedTaskFolder(TaskSecurity(owner), owner), "protected SYSTEM-owned task folder");
   Require(!TrustedTaskFolder(L"O:SYD:P(A;;GA;;;WD)", owner), "untrusted folder writer rejected");
   Require(!TrustedTaskFolder(L"O:BAD:P(A;;GA;;;SY)", owner), "unexpected folder owner rejected");
