@@ -89,6 +89,9 @@ Linux baseline — Ubuntu 26.04 с clang, cmake, ninja, pkg-config, GTK3 и C++ 
 Windows требует Visual Studio Desktop development with C++. macOS требует Xcode.
 Для macOS helper задаёт конкретный ARCHS и отключает production codesigning;
 исполняемый файл проверяется `lipo`. Windows PE и Linux ELF проверяются по headers.
+Обе macOS-архитектуры собираются на GitHub-hosted `macos-15-intel`:
+Xcode получает целевой `ARCHS`, а `lipo` отклоняет несовпадающий результат.
+Сборка arm64 на Intel не является проверкой запуска приложения на Apple Silicon.
 Архив содержит весь Flutter bundle с библиотеками и assets, а не один executable.
 
 Выходы находятся в `.artifacts/`: архив, SHA256 и source/tool identity.

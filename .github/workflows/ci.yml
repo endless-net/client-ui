@@ -53,7 +53,7 @@ jobs:
           - target: darwin-amd64
             runner: macos-15-intel
           - target: darwin-arm64
-            runner: macos-15
+            runner: macos-15-intel
           - target: android-universal
             runner: ubuntu-26.04
     runs-on: ${{ matrix.runner }}
