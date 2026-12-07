@@ -158,6 +158,7 @@ func TestWiXTransactions(t *testing.T) {
 				expect("CustomAction", "Id", "RegisterUpdateTasks", "ExeCommand", "--register")
 				expect("CustomAction", "Id", "RemoveUpdateTasks", "ExeCommand", "--unregister")
 				expect("CustomAction", "Id", "StartUpdateTasks", "Execute", "commit")
+				expect("CustomAction", "Id", "StartUpdateTasks", "ExeCommand", "--post-install")
 				expect("Custom", "Action", "RemoveUpdateTasks", "Before", "RemoveFiles")
 				expect("CustomAction", "Id", "RegisterUpdateTasksRollback", "Execute", "rollback")
 				expect("CustomAction", "Id", "RemoveUpdateTasksRollback", "Execute", "rollback")

@@ -82,6 +82,24 @@ HRESULT ConfigureUpdateServiceAccess(const std::wstring& owner) {
   LocalFree(descriptor);
   return HRESULT_FROM_WIN32(error);
 }
+HRESULT PostInstall() {
+  if (!update_lifecycle::CurrentIsSystem()) return E_ACCESSDENIED;
+  wchar_t system[MAX_PATH]{};
+  if (!GetSystemDirectoryW(system, ARRAYSIZE(system))) return HRESULT_FROM_WIN32(GetLastError());
+  const auto executable = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+  const auto directory = update_lifecycle::InstallDirectory();
+  auto command = L"\"" + executable + L"\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"" +
+      directory + L"\\update-finalize.ps1\"";
+  STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESHOWWINDOW; startup.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION process{};
+  // Return to MSI immediately. The child waits for the updater transaction lock
+  // only after the commit action has returned, never blocking msiexec itself.
+  if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+      nullptr, directory.c_str(), &startup, &process)) return HRESULT_FROM_WIN32(GetLastError());
+  CloseHandle(process.hThread); CloseHandle(process.hProcess);
+  return S_OK;
+}
 bool TrustedTaskFolder(const std::wstring& text, const std::wstring& owner) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   PSID system = nullptr, administrators = nullptr, user = nullptr;
@@ -239,12 +257,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (!args) return 2;
   const std::wstring mode = count == 2 ? args[1] : L"";
   const bool valid = count == 1 || (count == 2 &&
-      (mode == L"--register" || mode == L"--unregister" || mode == L"--start"));
+      (mode == L"--register" || mode == L"--unregister" || mode == L"--start" || mode == L"--post-install"));
   LocalFree(args);
   if (!valid) return 2;
   if (!update_lifecycle::SamePath(update_lifecycle::ModulePath(),
       update_lifecycle::InstallDirectory() + L"\\endlessnet_update_launcher.exe")) return ERROR_ACCESS_DENIED;
   if (mode.empty()) return Supervise();
+  if (mode == L"--post-install") return SUCCEEDED(PostInstall()) ? 0 : 1;
   const auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(initialized)) return 1;
   const auto result = Tasks(mode);

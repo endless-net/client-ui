@@ -113,6 +113,7 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/install-update.ps1"
   "${CMAKE_CURRENT_SOURCE_DIR}/release-signature.ps1"
   "${CMAKE_CURRENT_SOURCE_DIR}/update-worker.ps1"
   "${CMAKE_CURRENT_SOURCE_DIR}/update-policy.ps1"
+  "${CMAKE_CURRENT_SOURCE_DIR}/update-finalize.ps1"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

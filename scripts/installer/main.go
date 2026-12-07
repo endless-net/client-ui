@@ -40,7 +40,7 @@ var settingPattern = regexp.MustCompile("^ENDLESSNET_CLIENT_[A-Z0-9_]+$")
 var decimal = regexp.MustCompile("^[0-9]+$")
 
 var payload = []string{"client.exe", "endlessnet.exe", "wintun.dll", "WINTUN-LICENSE.txt", "wireguard.dll", "WIREGUARD-NT-LICENSE.txt"}
-var uiPayload = []string{"endlessnet_client_ui.exe", "endlessnet_updater.exe", "endlessnet_update_agent.exe", "endlessnet_update_launcher.exe", "release-verify.exe", "install-update.ps1", "release-signature.ps1", "update-worker.ps1", "update-policy.ps1"}
+var uiPayload = []string{"endlessnet_client_ui.exe", "endlessnet_updater.exe", "endlessnet_update_agent.exe", "endlessnet_update_launcher.exe", "release-verify.exe", "install-update.ps1", "release-signature.ps1", "update-worker.ps1", "update-policy.ps1", "update-finalize.ps1"}
 
 func uuidText(b []byte) string {
 	value := hex.EncodeToString(b)
@@ -427,7 +427,7 @@ func (o renderOptions) render() error {
 			{"RegisterUpdateTasks", "--register", "deferred", "check"},
 			{"RemoveUpdateTasksRollback", "--register", "rollback", "ignore"},
 			{"RemoveUpdateTasks", "--unregister", "deferred", "check"},
-			{"StartUpdateTasks", "--start", "commit", "ignore"},
+			{"StartUpdateTasks", "--post-install", "commit", "ignore"},
 		} {
 			pkg.add("CustomAction", "Id", action.id, "FileRef", "UpdateLauncherExe", "ExeCommand", action.command,
 				"Execute", action.phase, "Impersonate", "no", "Return", action.result)
