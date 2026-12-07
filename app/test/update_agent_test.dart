@@ -251,6 +251,39 @@ void main() {
     expect(first.sameTarget(selection(status(revision: '5'))), isFalse);
   });
 
+  test(
+    'unassigned version selects latest only on a ready owner connection',
+    () {
+      final value = status()
+        ..clearWindowsUpdatePolicy()
+        ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
+        ..controlState = api.ControlState.CONTROL_STATE_READY
+        ..apiLink = api.LinkObservation(
+          state: api.LinkState.LINK_STATE_CONNECTED,
+        );
+      final unassigned = selection(value);
+      expect(unassigned.target, isNull);
+      value.metadata.mergeFromProto3Json({'revision': '44'});
+      expect(unassigned.sameTarget(selection(value)), isTrue);
+      for (final mutate in <void Function(api.Status)>[
+        (s) => s.clearMetadata(),
+        (s) => s.clearActiveProfileId(),
+        (s) => s.clearAccountId(),
+        (s) => s.serviceState = api.ServiceState.SERVICE_STATE_RECOVERING,
+        (s) => s.controlState = api.ControlState.CONTROL_STATE_REGISTERED,
+        (s) => s.clearApiLink(),
+        (s) => s.apiLink.state = api.LinkState.LINK_STATE_RECONNECTING,
+        (s) => s.windowsUpdatePolicy = api.WindowsUpdatePolicy(),
+      ]) {
+        final changed = value.deepCopy();
+        mutate(changed);
+        expect(() => selection(changed), throwsA(isA<UpdateFailure>()));
+      }
+      expect(unassigned.sameTarget(selection(status())), isFalse);
+      expect(unassigned.sameTarget(selection(status(tag: 'v0.2.0'))), isFalse);
+    },
+  );
+
   test('headless check installs without a window or user action', () async {
     final f = Fixture();
     await f.agent.check();

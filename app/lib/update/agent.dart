@@ -22,12 +22,29 @@ final class UpdateSelection {
         status.metadata.instanceId != instance ||
         status.metadata.revision.isZero ||
         status.activeProfileId.isEmpty ||
-        status.accountId.isEmpty ||
-        !status.hasWindowsUpdatePolicy() ||
-        status.windowsUpdatePolicy.sourceRevision.isZero) {
+        status.accountId.isEmpty) {
       throw const UpdateFailure();
     }
+    // Coordinator emits no policy when this account has no assigned version.
+    // Accept that default only with a ready owner connection and a live control
+    // link. Missing registration, a failed IPC or a recovering/offline snapshot
+    // must never turn an unknown target into latest.
+    if (!status.hasWindowsUpdatePolicy()) {
+      if (status.serviceState != api.ServiceState.SERVICE_STATE_CONNECTED ||
+          status.controlState != api.ControlState.CONTROL_STATE_READY ||
+          status.apiLink.state != api.LinkState.LINK_STATE_CONNECTED) {
+        throw const UpdateFailure();
+      }
+      return UpdateSelection._(
+        instance,
+        status.activeProfileId,
+        status.accountId,
+        'unassigned',
+        '',
+      );
+    }
     final policy = status.windowsUpdatePolicy;
+    if (policy.sourceRevision.isZero) throw const UpdateFailure();
     final tag = policy.targetTag;
     if (tag.isNotEmpty && tag != 'v${ReleaseVersion(tag).text}') {
       throw const UpdateFailure(UpdateFailureReason.invalidVersion);
