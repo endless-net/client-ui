@@ -4,7 +4,9 @@ import 'dart:io';
 /// Measures a single ICMP echo to the IPv4 overlay address supplied by ListPeers.
 Future<String?> probeOverlayPing(String address) async {
   final ip = InternetAddress.tryParse(address);
-  if (ip == null || ip.type != InternetAddressType.IPv4) return null;
+  if (ip == null || ip.type != InternetAddressType.IPv4) {
+    throw const FormatException('Expected an IPv4 overlay address');
+  }
 
   final windows = Platform.isWindows;
   final executable = windows
@@ -15,22 +17,32 @@ Future<String?> probeOverlayPing(String address) async {
   final args = windows
       ? ['-4', '-n', '1', '-w', '2000', ip.address]
       : ['-n', '-c', '1', '-W', Platform.isMacOS ? '2000' : '2', ip.address];
-  try {
-    final reply = await Process.run(
-      executable,
-      args,
-      environment: windows ? null : {'LC_ALL': 'C'},
-      stdoutEncoding: latin1,
-      stderrEncoding: latin1,
-    );
-    if (reply.exitCode != 0) return null;
-    return parseOverlayPing(reply.stdout as String, windows: windows);
-  } on ProcessException {
-    return null;
-  }
+  final reply = await Process.run(
+    executable,
+    args,
+    environment: windows ? null : {'LC_ALL': 'C'},
+    stdoutEncoding: latin1,
+    stderrEncoding: latin1,
+  );
+  return parseOverlayPing(
+    reply.stdout as String,
+    windows: windows,
+    macos: Platform.isMacOS,
+    exitCode: reply.exitCode,
+  );
 }
 
-String? parseOverlayPing(String output, {required bool windows}) {
+String? parseOverlayPing(
+  String output, {
+  required bool windows,
+  bool macos = false,
+  int exitCode = 0,
+}) {
+  // macOS uses 2 for a transmitted echo without a reply, Linux/Windows use 1.
+  if (exitCode == (macos ? 2 : 1)) return null;
+  if (exitCode != 0) {
+    throw ProcessException('ping', const [], 'ICMP probe failed', exitCode);
+  }
   // Windows localizes the time label and unit. TTL identifies an IPv4 echo reply.
   final match =
       (windows

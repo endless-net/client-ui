@@ -229,6 +229,225 @@ class _NetworkPeers implements PeerClient, SettingsClient {
 }
 
 void main() {
+  testWidgets(
+    'peer presence is independent of route and requires a fresh list',
+    (tester) async {
+      final client = _NetworkPeers()..lazy = true;
+      client.extraPeers.addAll([
+        api.Peer(
+          id: 'offline',
+          hostname: 'Выключен',
+          selectionReasonKey: 'client.transport.no_endpoint',
+        ),
+        api.Peer(id: 'searching', hostname: 'Ищет путь'),
+      ]);
+      var tick = 0;
+      Future<void> render() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NetworkPeerList(
+                table: true,
+                client: client,
+                timeout: const Duration(seconds: 2),
+                status: api.Status(
+                  activeProfileId: 'active-profile',
+                  metadata: api.SnapshotMetadata(
+                    instanceId: client.metadata.instanceId,
+                    generatedAt: Timestamp.fromDateTime(
+                      DateTime.utc(2026, 12, 7, 0, 0, ++tick),
+                    ),
+                  ),
+                  agent: api.AgentStatus(
+                    mapRevision: api.Status().mapRevision + 8,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await render();
+      expect(find.text('Офлайн'), findsOneWidget);
+      expect(find.text('Онлайн'), findsNWidgets(2));
+      final late = Completer<api.ListPeersResponse>();
+      client.delayed = late;
+      await render();
+      expect(find.text('Онлайн'), findsNothing);
+      expect(find.text('Офлайн'), findsNothing);
+      expect(find.text('Неизвестно'), findsNWidgets(3));
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Проверить'))
+            .onPressed,
+        isNull,
+      );
+      late.complete(
+        await client.listPeers(
+          api.ListPeersRequest(
+            profile: api.ProfileRef(profileId: 'active-profile'),
+          ),
+          const Duration(seconds: 2),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Офлайн'), findsOneWidget);
+      expect(find.text('Онлайн'), findsNWidgets(2));
+    },
+  );
+  test(
+    'ICMP exit codes distinguish no reply from execution errors on each OS',
+    () {
+      for (final windows in [false, true]) {
+        expect(parseOverlayPing('', windows: windows, exitCode: 1), isNull);
+        expect(
+          () => parseOverlayPing('', windows: windows, exitCode: 2),
+          throwsA(isA<ProcessException>()),
+        );
+      }
+      expect(
+        parseOverlayPing('', windows: false, macos: true, exitCode: 2),
+        isNull,
+      );
+      expect(
+        () => parseOverlayPing('', windows: false, macos: true, exitCode: 1),
+        throwsA(isA<ProcessException>()),
+      );
+    },
+  );
+  testWidgets(
+    'peer ICMP losses count replies and exclude probe errors and old scope',
+    (tester) async {
+      final client = _NetworkPeers()..lazy = true;
+      var tick = 0;
+      var fail = false;
+      String? reply = '9 мс';
+      Completer<String?>? pending;
+      Future<void> render(String network) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NetworkPeerList(
+                table: true,
+                client: client,
+                timeout: const Duration(seconds: 2),
+                status: api.Status(
+                  activeProfileId: 'active-profile',
+                  network: api.Network(id: network),
+                  metadata: api.SnapshotMetadata(
+                    instanceId: client.metadata.instanceId,
+                    generatedAt: Timestamp.fromDateTime(
+                      DateTime.utc(2026, 12, 7, 0, 0, ++tick),
+                    ),
+                  ),
+                  agent: api.AgentStatus(
+                    mapRevision: api.Status().mapRevision + 8,
+                  ),
+                ),
+                probePing: (_) async {
+                  if (fail) {
+                    throw const ProcessException('ping', [], 'unavailable');
+                  }
+                  if (pending != null) return pending.future;
+                  return reply;
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> probe() async {
+        final button = find.byTooltip('Измерить пинг — Ноутбук');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await render('first');
+      expect(find.textContaining('% ('), findsNothing);
+      await probe();
+      expect(find.text('0.0% (0/1)'), findsOneWidget);
+      reply = null;
+      await probe();
+      expect(find.text('50.0% (1/2)'), findsOneWidget);
+      fail = true;
+      await probe();
+      expect(find.text('50.0% (1/2)'), findsOneWidget);
+      fail = false;
+      await render('first');
+      expect(find.text('50.0% (1/2)'), findsOneWidget);
+      pending = Completer<String?>();
+      await probe();
+      await render('second');
+      pending.complete(null);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('% ('), findsNothing);
+      pending = null;
+      await probe();
+      expect(find.text('100.0% (1/1)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'peer table shows observed tunnel protocol only on a selected path',
+    (tester) async {
+      final client = _NetworkPeers()..lazy = true;
+      var tick = 0;
+      Future<void> render(
+        String engine,
+        String version,
+        api.PathKind path,
+      ) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NetworkPeerList(
+                table: true,
+                client: client,
+                timeout: const Duration(seconds: 2),
+                status: api.Status(
+                  activeProfileId: 'active-profile',
+                  metadata: api.SnapshotMetadata(
+                    instanceId: client.metadata.instanceId,
+                    generatedAt: Timestamp.fromDateTime(
+                      DateTime.utc(2026, 12, 7, 0, 0, ++tick),
+                    ),
+                  ),
+                  agent: api.AgentStatus(
+                    mapRevision: api.Status().mapRevision + 8,
+                  ),
+                  peerTransports: [
+                    api.PeerTransportStatus(
+                      peerId: 'one',
+                      selectedPath: path,
+                      engine: engine,
+                      protocolVersion: version,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await render('wireguard', '1', api.PathKind.PATH_KIND_DIRECT);
+      expect(find.text('WireGuard 1'), findsOneWidget);
+      await render('amneziawg', '3.1', api.PathKind.PATH_KIND_DIRECT);
+      expect(find.text('AmneziaWG 3.1'), findsOneWidget);
+      expect(find.text('WireGuard 1'), findsNothing);
+      await render('amneziawg', '3.1', api.PathKind.PATH_KIND_UNSPECIFIED);
+      expect(find.text('AmneziaWG 3.1'), findsNothing);
+      await render('wireguard', '', api.PathKind.PATH_KIND_DIRECT);
+      expect(find.text('WireGuard'), findsNothing);
+    },
+  );
+
   testWidgets('lazy peer table only pings the selected device on request', (
     tester,
   ) async {

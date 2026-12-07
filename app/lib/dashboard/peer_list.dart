@@ -44,12 +44,19 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   final _peers = <api.Peer>[];
   final _expanded = <String>{};
   final _uiPings = <(String, String), String?>{};
+  final _pingCounts = <(String, String), ({int sent, int lost})>{};
   final _pendingPings = <(String, String)>{};
   final _inFlightPings = <(String, String)>{};
   int _pingRefresh = 0;
+  int _pingScope = 0;
   bool _autoPingAllowed = false;
   bool _probing = false;
   api.Status? _listSnapshot;
+
+  bool _samePingScope(api.Status left, api.Status right) =>
+      left.activeProfileId == right.activeProfileId &&
+      left.network.id == right.network.id &&
+      left.metadata.instanceId == right.metadata.instanceId;
 
   RemoteMachineActions? _remoteActions(api.Peer peer) {
     final client = widget.client;
@@ -75,6 +82,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           (peer.id, peer.overlayAddresses.first),
     };
     _uiPings.removeWhere((key, _) => !targets.contains(key));
+    _pingCounts.removeWhere((key, _) => !targets.contains(key));
     _pendingPings.retainAll(targets);
     final client = widget.client;
     if (targets.isEmpty || client is! SettingsClient) return;
@@ -91,6 +99,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           .timeout(widget.timeout);
       if (!mounted ||
           refresh != _pingRefresh ||
+          !_samePingScope(snapshot, widget.status) ||
           snapshot.metadata.generatedAt != widget.status.metadata.generatedAt ||
           settings.metadata.instanceId != snapshot.metadata.instanceId ||
           BigInt.parse(settings.metadata.revision.toStringUnsigned()) <
@@ -130,14 +139,17 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
 
   Future<void> _measurePeerPing((String, String) target) async {
     if (_inFlightPings.contains(target)) return;
+    final scope = _pingScope;
     setState(() => _inFlightPings.add(target));
     String? ping;
+    var measured = false;
     try {
       ping = await widget.probePing(target.$2);
+      measured = true;
     } catch (error) {
       recordUiFailure('peers.ping', error);
     }
-    if (!mounted) return;
+    if (!mounted || scope != _pingScope) return;
     setState(() {
       _inFlightPings.remove(target);
       if (_peers.any(
@@ -146,6 +158,13 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             peer.overlayAddresses.firstOrNull == target.$2,
       )) {
         _uiPings[target] = ping;
+        if (measured) {
+          final counts = _pingCounts[target] ?? (sent: 0, lost: 0);
+          _pingCounts[target] = (
+            sent: counts.sent + 1,
+            lost: counts.lost + (ping == null ? 1 : 0),
+          );
+        }
       }
     });
   }
@@ -158,10 +177,19 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   @override
   void didUpdateWidget(NetworkPeerList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final scopeChanged = !_samePingScope(oldWidget.status, widget.status);
+    if (scopeChanged) {
+      _pingScope++;
+      _uiPings.clear();
+      _pingCounts.clear();
+      _pendingPings.clear();
+      _inFlightPings.clear();
+    }
     if (widget.table &&
         !_loading &&
-        oldWidget.status.metadata.generatedAt !=
-            widget.status.metadata.generatedAt) {
+        (scopeChanged ||
+            oldWidget.status.metadata.generatedAt !=
+                widget.status.metadata.generatedAt)) {
       _loading = true;
       unawaited(_load('', pages: _loadedPages));
     }
@@ -179,7 +207,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     final snapshot = widget.status;
     bool superseded() =>
         widget.table &&
-        snapshot.metadata.generatedAt != widget.status.metadata.generatedAt;
+        (!_samePingScope(snapshot, widget.status) ||
+            snapshot.metadata.generatedAt !=
+                widget.status.metadata.generatedAt);
     final replace = token.isEmpty;
     final peers = <api.Peer>[];
     var readPages = 0;
@@ -314,6 +344,12 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               columns: const [
                 DataColumn(label: Text('Устройство')),
                 DataColumn(
+                  label: Text('Статус'),
+                  tooltip:
+                      'Присутствие устройства по актуальному списку службы. '
+                      'Онлайн не гарантирует готовность пути.',
+                ),
+                DataColumn(
                   label: Text('Путь'),
                   tooltip:
                       'Маршрут, выбранный службой для трафика к устройству',
@@ -323,8 +359,19 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   tooltip: 'Последний RTT выбранного пути по измерению службы',
                 ),
                 DataColumn(
+                  label: Text('Протокол туннеля'),
+                  tooltip: 'Движок и версия протокола выбранного пути по данным службы',
+                ),
+                DataColumn(
                   label: Text('Пинг из UI'),
                   tooltip: 'Измерить ICMP до выбранного устройства',
+                ),
+                DataColumn(
+                  label: Text('Потери ICMP'),
+                  tooltip:
+                      'Доля ICMP-проверок без ответа и их число / всего проверок '
+                      'до устройства за время открытия таблицы. Включает смены Direct/Relay. '
+                      'Ошибки запуска проверки не учитываются.',
                 ),
                 DataColumn(label: Text('Адрес EndlessNet')),
                 DataColumn(label: Text('Полученные IP:порт')),
@@ -421,6 +468,15 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           onTap: toggle,
         ),
         DataCell(
+          Text(
+            !freshPage
+                ? 'Неизвестно'
+                : peer.selectionReasonKey == 'client.transport.no_endpoint'
+                ? 'Офлайн'
+                : 'Онлайн',
+          ),
+        ),
+        DataCell(
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -456,13 +512,14 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           ),
         ),
         DataCell(Text(_ping(peer, path))),
+        DataCell(Text(_protocol(observation, path))),
         DataCell(
           target == null
               ? const Text('—')
               : Tooltip(
                   message: 'Измерить пинг — $name',
                   child: TextButton(
-                    onPressed: _inFlightPings.contains(target)
+                    onPressed: !freshPage || _inFlightPings.contains(target)
                         ? null
                         : () => _measurePeerPing(target),
                     child: Text(
@@ -475,6 +532,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   ),
                 ),
         ),
+        DataCell(Text(_packetLoss(target))),
         DataCell(
           SelectableText(
             peer.overlayAddresses.isEmpty
@@ -485,6 +543,29 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         DataCell(SelectableText(_endpoints(peer))),
       ],
     );
+  }
+
+  String _packetLoss((String, String)? target) {
+    final counts = _pingCounts[target];
+    if (counts == null) return '—';
+    final percent = (100 * counts.lost / counts.sent).toStringAsFixed(1);
+    return '$percent% (${counts.lost}/${counts.sent})';
+  }
+
+  String _protocol(api.PeerTransportStatus? observation, api.PathKind path) {
+    if (observation == null ||
+        (path != api.PathKind.PATH_KIND_DIRECT &&
+            path != api.PathKind.PATH_KIND_RELAY) ||
+        observation.engine.isEmpty ||
+        observation.protocolVersion.isEmpty) {
+      return '—';
+    }
+    final engine = switch (observation.engine) {
+      'wireguard' => 'WireGuard',
+      'amneziawg' => 'AmneziaWG',
+      final name => name,
+    };
+    return '$engine ${observation.protocolVersion}';
   }
 
   String _ping(api.Peer peer, api.PathKind path) {
