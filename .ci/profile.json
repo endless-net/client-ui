@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "client-ui",
-  "installer": {"name": "EndlessNet-{tag}-windows-amd64.msi", "client_tag": "v0.30.2", "client_commit": "3b996d0b49f43143d39e00430f23448fc01369d8"},
+  "installer": {"name": "EndlessNet-{tag}-windows-amd64.msi", "client_tag": "v0.31.0", "client_commit": "ca9d445974f9c214a0e1175ce3e38405e494d0fd"},
   "modules": [{"path": "app", "kind": "flutter", "unit": ["test/enrollment_controller_test.dart", "test/grpc_enrollment_client_test.dart", "test/enrollment_panel_test.dart", "test/correlation_journal_test.dart", "test/server_trust_controller_test.dart", "test/server_trust_panel_test.dart", "test/launch_config_test.dart", "test/session_test.dart", "test/connectivity_controller_test.dart", "test/connectivity_panel_test.dart", "test/revocation_test.dart", "test/updates_test.dart", "test/update_agent_test.dart", "test/session_login_test.dart", "test/mcp_test.dart", "test/dashboard_test.dart", "test/file_transfers_test.dart", "test/shared_folders_test.dart", "test/remote_access_test.dart", "test/rdp_mcp_test.dart", "test/managed_settings_screen_test.dart"]}, {"path": ".", "kind": "go"}],
   "artifacts": [
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-windows-amd64", "module": "app", "target": {"os": "windows", "arch": "amd64"}},
