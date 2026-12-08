@@ -13,6 +13,97 @@ Json request(String method, {Object? id, Json? params}) => {
 };
 
 void main() {
+  test(
+    'expired recovery slots are cleared on disk when the log reopens',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'endlessnet-recovery-expiry-test',
+      );
+      final path = File(
+        '${directory.path}${Platform.pathSeparator}recovery.bin',
+      );
+      addTearDown(() async {
+        if (await path.exists()) await path.delete();
+        await directory.delete();
+      });
+      Future<(File, void Function())> acquire() async => (path, () {});
+      var now = DateTime.utc(2026, 12, 8);
+      final first = RecoveryLog(clock: () => now);
+      addTearDown(first.close);
+      await first.open(acquire);
+      first.record(RecoveryEvent.openingFailed);
+      now = now.add(const Duration(hours: 23));
+      first.record(RecoveryEvent.recovered);
+      await first.close();
+      expect(await path.readAsString(), contains('openingFailed'));
+      now = now.add(const Duration(hours: 2));
+      final reopened = RecoveryLog(clock: () => now);
+      addTearDown(reopened.close);
+      await reopened.open(acquire);
+
+      expect(reopened.snapshot().map((entry) => entry['event']), ['recovered']);
+      expect(reopened.historyGap, true);
+      reopened.record(RecoveryEvent.connected);
+      await reopened.close();
+      final disk = await path.readAsString();
+      expect(disk, isNot(contains('openingFailed')));
+      expect(disk, contains('recovered'));
+      final finalOpen = RecoveryLog(clock: () => now);
+      addTearDown(finalOpen.close);
+      await finalOpen.open(acquire);
+      expect(finalOpen.snapshot().map((entry) => entry['sequence']), [2, 3]);
+    },
+  );
+
+  test(
+    'report distinguishes an unconfirmed exit from an orderly shutdown',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'endlessnet-report-history-test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final path = File(
+        '${directory.path}${Platform.pathSeparator}recovery.bin',
+      );
+      Future<(File, void Function())> acquire() async => (path, () {});
+
+      final first = RecoveryLog();
+      await first.open(acquire);
+      first.startUiSession();
+      first.record(RecoveryEvent.connecting);
+      await first.close();
+
+      final second = RecoveryLog();
+      await second.open(acquire);
+      expect(second.startUiSession(), true);
+      expect(second.startUiSession(), false);
+      final report = await second.forReport(DateTime.now().toUtc());
+      expect(report.incomplete, false);
+      expect(report.records.map((record) => record.event), [
+        RecoveryEvent.uiStarted,
+        RecoveryEvent.connecting,
+        RecoveryEvent.previousUiExitUnconfirmed,
+        RecoveryEvent.uiStarted,
+      ]);
+      final later = await second.forReport(
+        DateTime.now().toUtc().add(const Duration(hours: 25)),
+      );
+      expect(later.records, isEmpty);
+      second.stopUiSession();
+      await second.close();
+
+      final third = RecoveryLog();
+      await third.open(acquire);
+      expect(third.startUiSession(), false);
+      final next = await third.forReport(DateTime.now().toUtc());
+      expect(next.records.map((record) => record.event).toList().sublist(4), [
+        RecoveryEvent.uiStopped,
+        RecoveryEvent.uiStarted,
+      ]);
+      await third.close();
+    },
+  );
+
   test('saved recovery is independent of ordinary logs and survives rotation and reopening', () async {
     final directory = await Directory.systemTemp.createTemp(
       'endlessnet-recovery-test',

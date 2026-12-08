@@ -12,7 +12,15 @@ import '../client/call_failure.dart';
 import '../client/correlation_journal.dart';
 import '../client/windows_pipe_config.dart';
 import '../dashboard/board.dart';
+import '../dashboard/file_transfers.dart' show chooseFileDestination;
 import '../dashboard/home.dart';
+import '../diagnostics/incident.dart';
+import '../diagnostics/report_preview.dart';
+import '../diagnostics/report_screen.dart';
+import '../diagnostics/report_submission.dart';
+import '../diagnostics/report_queue.dart';
+import '../diagnostics/report_queue_delivery.dart';
+import '../diagnostics/windows_report_queue_storage.dart';
 import '../enrollment/panel.dart';
 import '../connectivity/controller.dart';
 import '../connectivity/panel.dart';
@@ -66,6 +74,13 @@ class _MainAppState extends State<MainApp> {
   RdpMcpController? _rdpMcp;
   UiSession? _rdpSession;
   String? _lastConnectivity;
+  api.ConnectionPhase? _lastReportPhase;
+  final _connectionIncidents = ConnectionIncidents();
+  DiagnosticIncident? _diagnosticNotice;
+  final _reportSender = ReportSender.configured(
+    const String.fromEnvironment('ENDLESSNET_DIAGNOSTICS_ORIGIN'),
+  );
+  Future<ReportQueueDelivery?>? _reportQueue;
   String? _lastEnrollment;
   bool _sessionInitialized = false;
 
@@ -74,13 +89,24 @@ class _MainAppState extends State<MainApp> {
     super.initState();
     UiDiagnostics.active = _diagnostics;
     if (Platform.isWindows) {
+      if (_reportSender case final sender?) {
+        _reportQueue = _openReportQueue(sender);
+      }
       _mcp = WindowsMcp(
         _invokeMcp,
         onDisconnect: (active) => _rdpMcp?.revoke(active),
       )..restore();
     }
     if (widget.openRecoveryLog case final open?) {
-      unawaited(_diagnostics.recovery.open(open));
+      unawaited(
+        _diagnostics.recovery.open(open).then((_) {
+          if (!_closing && mounted && _diagnostics.recovery.startUiSession()) {
+            setState(() {
+              _diagnosticNotice = DiagnosticIncident.previousExitUnconfirmed;
+            });
+          }
+        }),
+      );
     }
     _diagnostics.record('app', 'started');
     _lifecycle = AppLifecycleListener(
@@ -90,6 +116,32 @@ class _MainAppState extends State<MainApp> {
     );
     _begin();
     unawaited(_openUpdates());
+  }
+
+  Future<ReportQueueDelivery?> _openReportQueue(ReportSender sender) async {
+    try {
+      final storage = await WindowsReportQueueStorage.open();
+      if (_closing || !mounted) {
+        await storage.close();
+        return null;
+      }
+      return ReportQueueDelivery(
+        ReportQueue(storage, origin: sender.endpoint.origin),
+        sender.submit,
+        storage.close,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _closeReportQueue() async {
+    final delivery = await _reportQueue;
+    try {
+      await delivery?.close();
+    } on Exception {
+      _diagnostics.record('diagnostics', 'queueCloseFailed');
+    }
   }
 
   Future<void> _openUpdates() async {
@@ -235,15 +287,14 @@ class _MainAppState extends State<MainApp> {
     try {
       // Dispose controllers/cancel pipe immediately, including an active bind.
       final closed = _session?.close();
-      await Future.wait<void>([
-        ?closed,
-        ?_opening,
-        _diagnostics.recovery.close(),
-      ]);
+      await Future.wait<void>([?closed, ?_opening, _closeReportQueue()]);
       if (_cleanupFailed) throw const UiCleanupFailure();
+      _diagnostics.recovery.stopUiSession();
+      await _diagnostics.recovery.close();
       return AppExitResponse.exit;
     } catch (error) {
       _diagnostics.failure('session.exit', error);
+      await _diagnostics.recovery.close();
       if (mounted) {
         setState(
           () =>
@@ -264,6 +315,7 @@ class _MainAppState extends State<MainApp> {
     _mcp?.dispose();
     _updates?.dispose();
     unawaited(_diagnostics.recovery.close());
+    unawaited(_closeReportQueue());
     // Detachment is not a cancellable OS exit. Still release all resources and
     // consume safe close errors; normal WM_CLOSE awaits _requestExit above.
     unawaited(_session?.close().catchError((Object _) {}));
@@ -326,6 +378,29 @@ class _MainAppState extends State<MainApp> {
       );
     }
     _lastReadFailure = readFailure;
+    if (controller.snapshot case final snapshot? when controller.fresh) {
+      if (Platform.isWindows && !_closing) {
+        final incident = _connectionIncidents.observe(
+          snapshot,
+          retryScheduled: controller.retryScheduled,
+        );
+        if (incident != null) setState(() => _diagnosticNotice = incident);
+      }
+      final phase = snapshot.connectionPhase;
+      if (phase != _lastReportPhase) {
+        _lastReportPhase = phase;
+        final event = switch (phase) {
+          api.ConnectionPhase.CONNECTION_PHASE_CONNECTING =>
+            RecoveryEvent.connecting,
+          api.ConnectionPhase.CONNECTION_PHASE_CONNECTED =>
+            RecoveryEvent.connected,
+          api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED =>
+            RecoveryEvent.disconnected,
+          _ => null,
+        };
+        if (event != null) _diagnostics.recovery.record(event);
+      }
+    }
     if (_sessionInitialized && !_reconnecting && !_closing) {
       if (controller.fresh) {
         _retryTimer?.cancel();
@@ -387,6 +462,70 @@ class _MainAppState extends State<MainApp> {
       throw ClientCallFailure.protocol();
     }
     return page;
+  }
+
+  void _openDiagnosticReport(
+    BuildContext context, {
+    DiagnosticIncident? incident,
+  }) {
+    final session = _session;
+    final profileId = session?.enrollment.profile?.id;
+    bool current() =>
+        mounted &&
+        !_closing &&
+        !_reconnecting &&
+        _sessionInitialized &&
+        session != null &&
+        !session.closed &&
+        identical(session, _session) &&
+        profileId != null &&
+        profileId.isNotEmpty &&
+        session.enrollment.profile?.id == profileId;
+    final connectivity = session?.connectivity;
+    final serviceInstanceId = session?.config.pipe.instanceId;
+    final status = connectivity?.fresh == true ? connectivity?.snapshot : null;
+    final sender = _reportSender;
+    ReportContent? content;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DiagnosticReportScreen(
+          queue: _reportQueue,
+          prepare: () => prepareReportPreview(
+            journal: _diagnostics.recovery,
+            servicePage: (pageToken) async => current()
+                ? session?.recentClientLogs(pageToken: pageToken, limit: 50)
+                : null,
+            serviceCurrent: current,
+            serviceInstanceId: serviceInstanceId,
+            incident: incident,
+            serviceVersion: connectivity?.serviceVersion,
+            serviceProfileId: profileId,
+            baselineStatus: status,
+            serviceDiagnostics: (timeout) async =>
+                current() ? session?.readReportDiagnostics(timeout) : null,
+            onReady: (report) => content = report,
+          ),
+          createSubmission: sender == null
+              ? null
+              : (description) => content == null
+                    ? null
+                    : ReviewedReport.prepare(content!, description),
+          submit: sender == null
+              ? null
+              : (snapshot) => sender.submit(
+                  snapshot.bytes,
+                  snapshot.key,
+                  ReportQueue.attemptTimeout,
+                ),
+          save: (report) async {
+            final path = await chooseFileDestination();
+            if (path == null) return false;
+            await File(path).writeAsString(report, flush: true);
+            return true;
+          },
+        ),
+      ),
+    );
   }
 
   Future<Json> _invokeMcp(
@@ -583,6 +722,16 @@ class _MainAppState extends State<MainApp> {
               onPressed: _cleanupFailed ? null : _reconnect,
               child: const Text('Повторить подключение'),
             ),
+            if (Platform.isWindows && !_closing)
+              Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => _openDiagnosticReport(
+                    context,
+                    incident: DiagnosticIncident.serviceUnavailable,
+                  ),
+                  child: const Text('Сообщить о проблеме'),
+                ),
+              ),
           ],
         ),
       ),
@@ -653,6 +802,12 @@ class _MainAppState extends State<MainApp> {
             ),
           ),
         const Divider(),
+        if (Platform.isWindows)
+          ListTile(
+            leading: const Icon(Icons.support_outlined),
+            title: const Text('Сообщить о проблеме'),
+            onTap: () => _openDiagnosticReport(context),
+          ),
         ListTile(
           leading: const Icon(Icons.article_outlined),
           title: const Text('Журналы'),
@@ -685,6 +840,7 @@ class _MainAppState extends State<MainApp> {
   Widget build(BuildContext context) {
     final session = _session;
     final host = Platform.localHostname;
+    final diagnosticNotice = _diagnosticNotice;
     return MaterialApp(
       title: 'EndlessNet',
       debugShowCheckedModeBanner: false,
@@ -713,6 +869,29 @@ class _MainAppState extends State<MainApp> {
       ),
       home: DashboardHome(
         host: host,
+        diagnosticNotice: diagnosticNotice == null || _closing
+            ? null
+            : Builder(
+                builder: (context) => MaterialBanner(
+                  content: Text(diagnosticNotice.message),
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _diagnosticNotice = null);
+                        _openDiagnosticReport(
+                          context,
+                          incident: diagnosticNotice,
+                        );
+                      },
+                      child: const Text('Сообщить о проблеме'),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _diagnosticNotice = null),
+                      child: const Text('Закрыть'),
+                    ),
+                  ],
+                ),
+              ),
         boardStore: widget.dashboardStore,
         serverBoard: _closing || _reconnecting ? null : session?.dashboard,
         connectivity: _closing || _reconnecting ? null : session?.connectivity,

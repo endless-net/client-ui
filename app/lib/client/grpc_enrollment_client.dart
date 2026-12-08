@@ -1,6 +1,9 @@
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:grpc/grpc.dart' as grpc;
 
+import '../diagnostics/trace_id.dart';
+import '../mcp/protocol.dart' show UiDiagnostics;
+import '../mcp/recovery_log.dart' show RecoveryEvent;
 import 'call_failure.dart';
 import 'connectivity_client.dart';
 import 'dashboard_client.dart';
@@ -466,11 +469,14 @@ final class GrpcEnrollmentClient
     };
   });
 
-  grpc.CallOptions _options(Duration timeout) {
+  grpc.CallOptions _options(Duration timeout, {String? traceparent}) {
     if (timeout <= Duration.zero || timeout > const Duration(seconds: 30)) {
       throw ArgumentError('Client RPC timeout');
     }
-    return grpc.CallOptions(timeout: timeout);
+    return grpc.CallOptions(
+      timeout: timeout,
+      metadata: traceparent == null ? null : {'traceparent': traceparent},
+    );
   }
 
   Future<T> _invoke<T>(
@@ -532,11 +538,12 @@ final class GrpcEnrollmentClient
 
   @override
   Future<void> connect(api.ConnectRequest request, Duration timeout) async {
+    final options = _connectionOptions(timeout, RecoveryEvent.connectRequested);
     await _invoke(
       'connect',
       () => _client.connect(
         api.ConnectRequest.fromBuffer(request.writeToBuffer()),
-        options: _options(timeout),
+        options: options,
       ),
     );
   }
@@ -546,13 +553,24 @@ final class GrpcEnrollmentClient
     api.DisconnectRequest request,
     Duration timeout,
   ) async {
+    final options = _connectionOptions(
+      timeout,
+      RecoveryEvent.disconnectRequested,
+    );
     await _invoke(
       'disconnect',
       () => _client.disconnect(
         api.DisconnectRequest.fromBuffer(request.writeToBuffer()),
-        options: _options(timeout),
+        options: options,
       ),
     );
+  }
+
+  grpc.CallOptions _connectionOptions(Duration timeout, RecoveryEvent event) {
+    final trace = newDiagnosticTrace();
+    final options = _options(timeout, traceparent: trace.traceparent);
+    UiDiagnostics.active?.recovery.record(event, traceId: trace.id);
+    return options;
   }
 
   @override

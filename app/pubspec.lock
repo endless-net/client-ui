@@ -49,6 +49,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  connectrpc:
+    dependency: "direct main"
+    description:
+      name: connectrpc
+      sha256: c19e62091f42bcc032d3af22201df91c59d174225480aa1a0c716a2ce2d121af
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.0.1"
   convert:
     dependency: transitive
     description:
@@ -88,6 +96,15 @@ packages:
       ref: "4314a1a5d2b9d4dde1e25a23b38e2c153d0abd8e"
       resolved-ref: "4314a1a5d2b9d4dde1e25a23b38e2c153d0abd8e"
       url: "https://github.com/endless-net/client.git"
+    source: git
+    version: "0.0.0"
+  endlessnet_client_diagnostics_api:
+    dependency: "direct main"
+    description:
+      path: "api/dart"
+      ref: "9132364e90918dc8b683290fefbd9c964bcb346a"
+      resolved-ref: "9132364e90918dc8b683290fefbd9c964bcb346a"
+      url: "https://github.com/endless-net/client-diagnostics.git"
     source: git
     version: "0.0.0"
   endlessnet_ui:

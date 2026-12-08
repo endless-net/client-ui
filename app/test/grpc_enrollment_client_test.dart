@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/client/call_failure.dart';
 import 'package:endlessnet_client_ui/client/grpc_enrollment_client.dart';
+import 'package:endlessnet_client_ui/mcp/protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grpc/grpc.dart' as grpc;
 import 'package:grpc/service_api.dart' as wire;
@@ -154,6 +155,13 @@ void main() {
     expect(channel.calls, 3);
   });
   test('connection SDK preserves bounded command and CAS without declaring an outcome', () async {
+    final previous = UiDiagnostics.active;
+    final diagnostics = UiDiagnostics();
+    UiDiagnostics.active = diagnostics;
+    addTearDown(() {
+      UiDiagnostics.active = previous;
+      return diagnostics.recovery.close();
+    });
     final channel = MemoryChannel()
       ..respond = (path, _) async => path.endsWith('/Connect')
           ? api.ConnectResponse().writeToBuffer()
@@ -171,6 +179,9 @@ void main() {
     await adapter.connect(request, const Duration(seconds: 30));
     expect(channel.path, '/client.v0.ClientService/Connect');
     expect(channel.timeout, const Duration(seconds: 30));
+    final connectTrace = channel.metadata?['traceparent'];
+    expect(connectTrace, matches(r'^00-[0-9a-f]{32}-[0-9a-f]{16}-00$'));
+    expect(channel.metadata?.keys, ['traceparent']);
     final sent = api.ConnectRequest.fromBuffer(channel.requestBytes!);
     expect(sent.async, isTrue);
     expect(sent.mutation.expectedRevision.toStringUnsigned(), '7');
@@ -184,6 +195,22 @@ void main() {
     expect(channel.path, '/client.v0.ClientService/Disconnect');
     expect(channel.timeout, const Duration(seconds: 10));
     expect(channel.calls, 2);
+    final disconnectTrace = channel.metadata?['traceparent'];
+    expect(disconnectTrace, matches(r'^00-[0-9a-f]{32}-[0-9a-f]{16}-00$'));
+    expect(disconnectTrace, isNot(connectTrace));
+    final entries = diagnostics.recovery.snapshot();
+    expect(entries.map((entry) => entry['event']), [
+      'connectRequested',
+      'disconnectRequested',
+    ]);
+    expect(
+      (entries.first['state'] as Json)['traceId'],
+      connectTrace!.split('-')[1],
+    );
+    expect(
+      (entries.last['state'] as Json)['traceId'],
+      disconnectTrace!.split('-')[1],
+    );
   });
   test('identity SDK methods preserve confirmation and never infer trust from acknowledgement', () async {
     final channel = MemoryChannel();
@@ -376,7 +403,7 @@ void main() {
         );
         fail('deadline did not terminate the call');
       } on ClientCallFailure catch (error) {
-        expect(error.operation,'enroll');
+        expect(error.operation, 'enroll');
         expect(error.transportCode, grpc.StatusCode.deadlineExceeded);
         expect(error.definiteRejection, false);
       }

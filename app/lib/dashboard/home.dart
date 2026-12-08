@@ -49,6 +49,7 @@ class DashboardHome extends StatefulWidget {
     this.peerTimeout,
     this.updates,
     this.blockingMessage,
+    this.diagnosticNotice,
     this.boardStore,
     this.serverBoard,
   });
@@ -59,6 +60,7 @@ class DashboardHome extends StatefulWidget {
   final Duration? peerTimeout;
   final UpdateController? updates;
   final String? blockingMessage;
+  final Widget? diagnosticNotice;
   final BoardStore? boardStore;
   final BoardModel? serverBoard;
 
@@ -727,6 +729,7 @@ class _DashboardHomeState extends State<DashboardHome> {
                           final document = _board.document;
                           return Column(
                             children: [
+                              ?widget.diagnosticNotice,
                               _spaces(context, document),
                               Expanded(
                                 child: LayoutBuilder(

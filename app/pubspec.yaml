@@ -15,6 +15,7 @@ dependencies:
       ref: 3ed642208795a967c1699d829dd5528b9294dd06
       path: packages/endlessnet_ui
   clock: 1.1.3
+  connectrpc: 2.0.1
   crypto: 3.0.8
   ffi: 2.2.0
   file_selector_windows: 0.9.3+6
@@ -25,6 +26,11 @@ dependencies:
     git:
       url: https://github.com/endless-net/client.git
       ref: 4314a1a5d2b9d4dde1e25a23b38e2c153d0abd8e # api/v0.22.0
+      path: api/dart
+  endlessnet_client_diagnostics_api:
+    git:
+      url: https://github.com/endless-net/client-diagnostics.git
+      ref: 9132364e90918dc8b683290fefbd9c964bcb346a # api/v0.1.1
       path: api/dart
   dartssh2: 4.2.0
   xterm: 4.0.0

@@ -79,6 +79,7 @@ final class ConnectivityController extends ChangeNotifier {
       availableRemoteProtocols(fresh ? _runtime : null);
   bool get uncertain => _uncertain;
   bool get hasDeviceContext => _hadDeviceContext;
+  String? get serviceVersion => fresh ? _runtime?.build.version : null;
   api.Status? get snapshot => _snapshot == null
       ? null
       : api.Status.fromBuffer(_snapshot!.writeToBuffer());

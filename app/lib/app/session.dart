@@ -346,6 +346,18 @@ final class UiSession {
     );
   }
 
+  Future<api.Diagnostics?> readReportDiagnostics(Duration timeout) async {
+    final client = _connection.connectivity;
+    final profileId = enrollment.profile?.id;
+    if (closed ||
+        profileId == null ||
+        profileId.isEmpty ||
+        client is! DiagnosticsClient) {
+      return null;
+    }
+    return (client as DiagnosticsClient).diagnostics(profileId, timeout);
+  }
+
   Future<bool> openBrowser(Uri url) async {
     if (closed || url != enrollment.browserAction) return false;
     return _platform.openBrowser(url);

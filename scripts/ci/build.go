@@ -124,6 +124,9 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 	if err != nil {
 		return err
 	}
+	if origin := os.Getenv("ENDLESSNET_DIAGNOSTICS_ORIGIN"); platform == "windows" && origin != "" {
+		options = append(options, "--dart-define=ENDLESSNET_DIAGNOSTICS_ORIGIN="+origin)
+	}
 	if platform == "darwin" {
 		platform = "macos"
 		architecture := "arm64"

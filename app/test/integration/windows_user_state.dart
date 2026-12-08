@@ -168,19 +168,27 @@ Future<void> main(List<String> args) async {
     require(!reopened.storageUnavailable);
     await reopened.close();
     stdout.writeln('WINDOWS_PRIVATE_RECOVERY_LOG_REOPEN_PASS');
-    // Widen only the fixture file ACL. Reopen must fail instead of silently
-    // repairing it. No user LocalAppData or Client service files are touched.
-    final changed = await Process.run(
-      '${Platform.environment['SystemRoot']}\\System32\\icacls.exe',
-      [statePath, '/grant', '*S-1-1-0:(R)'],
-      runInShell: false,
-    );
-    require(changed.exitCode == 0);
-    require(
-      open(name, path, 32768, guard, created, error) == 0 &&
-          guard.value == nullptr,
-    );
-    stdout.writeln('WINDOWS_PRIVATE_STATE_DACL_REOPEN_REJECT_WIDENING_PASS');
+    final recoveryPath = '${File(statePath).parent.path}\\recovery.bin';
+    // Widen only the fixture file ACLs. Reopen must fail instead of silently
+    // repairing them. No user LocalAppData or Client service files are touched.
+    for (final (fixturePath, reopen, component) in [
+      (statePath, open, 'STATE'),
+      (recoveryPath, openRecovery, 'RECOVERY_LOG'),
+    ]) {
+      final changed = await Process.run(
+        '${Platform.environment['SystemRoot']}\\System32\\icacls.exe',
+        [fixturePath, '/grant', '*S-1-1-0:(R)'],
+        runInShell: false,
+      );
+      require(changed.exitCode == 0);
+      require(
+        reopen(name, path, 32768, guard, created, error) == 0 &&
+            guard.value == nullptr,
+      );
+      stdout.writeln(
+        'WINDOWS_PRIVATE_${component}_DACL_REOPEN_REJECT_WIDENING_PASS',
+      );
+    }
   } finally {
     if (guard.value != nullptr) close(guard.value);
     calloc.free(name);

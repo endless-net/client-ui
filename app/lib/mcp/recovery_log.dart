@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../diagnostics/trace_id.dart';
 import 'protocol.dart' show Json;
 
 enum RecoveryEvent {
@@ -12,6 +13,14 @@ enum RecoveryEvent {
   scheduled,
   reconnecting,
   recovered,
+  uiStarted,
+  uiStopped,
+  previousUiExitUnconfirmed,
+  connecting,
+  connected,
+  disconnected,
+  connectRequested,
+  disconnectRequested,
 }
 
 enum RecoveryStage {
@@ -55,15 +64,22 @@ typedef RecoveryRecord = ({
   RecoveryCause? cause,
   int? rpcCode,
   int? delaySeconds,
+  String? traceId,
 });
 
 final class RecoveryLog {
-  RecoveryLog({this.onFailure});
+  RecoveryLog({this.onFailure, DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
   final void Function(String, Object)? onFailure;
+  final DateTime Function() _clock;
   static const _capacity = 256;
   static const _slotBytes = 512;
+  static const reportHistoryWindow = Duration(hours: 24);
   final _entries = ListQueue<Json>();
   final _pending = ListQueue<RecoveryRecord>();
+  final _stored = <int, DateTime>{};
+  Timer? _expiryTimer;
+  bool _expiryRequested = false;
   RandomAccessFile? _file;
   Future<void>? _opening;
   Future<void>? _writing;
@@ -73,6 +89,7 @@ final class RecoveryLog {
   bool _historyGap = false;
   bool storageUnavailable = false;
   bool _closed = false;
+  bool _uiSessionStarted = false;
   bool get historyGap =>
       _historyGap || (_entries.isNotEmpty && _entries.first['sequence'] != 1);
 
@@ -101,15 +118,24 @@ final class RecoveryLog {
       operation = 'recovery.seek';
       await file.setPosition(0);
       final slots = <Json>[];
+      final cutoff = _clock().toUtc().subtract(reportHistoryWindow);
       for (var pos = 0; pos < length; pos += _slotBytes) {
         operation = 'recovery.read';
         final bytes = await file.read(_slotBytes);
         final end = bytes.indexOf(0);
+        if (bytes.length == _slotBytes && bytes.every((byte) => byte == 0)) {
+          continue;
+        }
         try {
           if (bytes.length != _slotBytes || end < 1) {
             throw const FormatException();
           }
-          slots.add(_decode(utf8.decode(bytes.sublist(0, end)), pos));
+          final entry = _decode(utf8.decode(bytes.sublist(0, end)), pos);
+          final time = _entryTime(entry);
+          final sequence = entry['sequence'] as int;
+          if (sequence > _sequence) _sequence = sequence;
+          _stored[pos] = time;
+          if (!time.isBefore(cutoff)) slots.add(entry);
         } catch (error) {
           onFailure?.call('recovery.decode', error);
           _historyGap = true;
@@ -119,15 +145,62 @@ final class RecoveryLog {
         (a, b) => (a['sequence'] as int).compareTo(b['sequence'] as int),
       );
       _entries.addAll(slots);
-      if (slots.isNotEmpty) {
-        _sequence = slots.last['sequence'] as int;
-        _written = _sequence;
-      }
+      _written = _sequence;
+      operation = 'recovery.expire';
+      if (await _pruneDisk(file, cutoff)) await file.flush();
     } catch (error) {
       onFailure?.call(operation, error);
       storageUnavailable = true;
       await _releaseStorage();
     }
+  }
+
+  /// Call after opening storage so a marker from this launch cannot be
+  /// mistaken for a prior process. An absent stop does not prove a crash.
+  bool startUiSession() {
+    if (_closed || _uiSessionStarted) return false;
+    _uiSessionStarted = true;
+    var previousExitUnconfirmed = false;
+    final cutoff = _clock().toUtc().subtract(reportHistoryWindow);
+    for (final entry in _entries.toList().reversed) {
+      final event = entry['event'];
+      if (event != RecoveryEvent.uiStarted.name &&
+          event != RecoveryEvent.uiStopped.name) {
+        continue;
+      }
+      if (event == RecoveryEvent.uiStarted.name &&
+          !_entryTime(entry).isBefore(cutoff)) {
+        record(RecoveryEvent.previousUiExitUnconfirmed);
+        previousExitUnconfirmed = true;
+      }
+      break;
+    }
+    record(RecoveryEvent.uiStarted);
+    return previousExitUnconfirmed;
+  }
+
+  void stopUiSession() {
+    if (!_uiSessionStarted) return;
+    _uiSessionStarted = false;
+    record(RecoveryEvent.uiStopped);
+  }
+
+  /// The report reads the typed recovery journal, not the general UI log.
+  Future<({List<RecoveryRecord> records, bool incomplete})> forReport(
+    DateTime end,
+  ) async {
+    await _opening;
+    _pruneMemory();
+    final start = end.subtract(reportHistoryWindow);
+    return (
+      records: List<RecoveryRecord>.unmodifiable([
+        for (final entry in _entries)
+          if (_recordFromEntry(entry) case final record
+              when !record.time.isBefore(start) && !record.time.isAfter(end))
+            record,
+      ]),
+      incomplete: historyGap || storageUnavailable || _file == null,
+    );
   }
 
   void record(
@@ -136,15 +209,17 @@ final class RecoveryLog {
     RecoveryCause? cause,
     int? rpcCode,
     int? delaySeconds,
+    String? traceId,
   }) {
     if (_closed) return;
     final record = (
-      time: DateTime.now().toUtc(),
+      time: _clock().toUtc(),
       event: event,
       stage: stage,
       cause: cause,
       rpcCode: rpcCode,
       delaySeconds: delaySeconds,
+      traceId: diagnosticTraceId(traceId),
     );
     if (_opening != null) {
       if (_pending.length == _capacity) {
@@ -159,6 +234,7 @@ final class RecoveryLog {
   }
 
   void _append(RecoveryRecord record) {
+    _pruneMemory();
     if (_entries.length == _capacity) {
       _entries.removeFirst();
       _historyGap = true;
@@ -169,10 +245,11 @@ final class RecoveryLog {
   int _written = 0;
 
   void _write() {
-    if (_file == null ||
-        _writing != null ||
-        storageUnavailable ||
-        _written >= _sequence) {
+    if (_file == null || _writing != null || storageUnavailable) {
+      return;
+    }
+    if (_written >= _sequence && !_expiryRequested) {
+      _scheduleExpiry();
       return;
     }
     _writing = _flush(_file!).whenComplete(() {
@@ -184,7 +261,8 @@ final class RecoveryLog {
   Future<void> _flush(RandomAccessFile file) async {
     var operation = "recovery.encode";
     try {
-      while (_written < _sequence) {
+      while (_written < _sequence || _expiryRequested) {
+        _expiryRequested = false;
         final entries = _entries
             .where((entry) => (entry['sequence'] as int) > _written)
             .toList();
@@ -197,8 +275,15 @@ final class RecoveryLog {
           await file.setPosition(_position(sequence));
           operation = 'recovery.write';
           await file.writeFrom(slot);
+          _stored[_position(sequence)] = _entryTime(entry);
           _written = sequence;
         }
+        // All pending entries can have expired in memory while waiting to write.
+        if (entries.isEmpty) _written = _sequence;
+        operation = 'recovery.expire';
+        final cutoff = _clock().toUtc().subtract(reportHistoryWindow);
+        await _pruneDisk(file, cutoff);
+        _pruneMemory();
         operation = 'recovery.flush';
         await file.flush();
       }
@@ -208,9 +293,55 @@ final class RecoveryLog {
     }
   }
 
-  List<Json> snapshot() => List.unmodifiable(_entries);
+  void _pruneMemory() {
+    final cutoff = _clock().toUtc().subtract(reportHistoryWindow);
+    final length = _entries.length;
+    _entries.removeWhere((entry) => _entryTime(entry).isBefore(cutoff));
+    if (_entries.length != length) _historyGap = true;
+  }
+
+  Future<bool> _pruneDisk(RandomAccessFile file, DateTime cutoff) async {
+    final expired = _stored.entries
+        .where((slot) => slot.value.isBefore(cutoff))
+        .map((slot) => slot.key)
+        .toList();
+    if (expired.isEmpty) return false;
+    final clear = Uint8List(_slotBytes);
+    for (final position in expired) {
+      await file.setPosition(position);
+      await file.writeFrom(clear);
+      _stored.remove(position);
+    }
+    _historyGap = true;
+    return true;
+  }
+
+  void _scheduleExpiry() {
+    _expiryTimer?.cancel();
+    if (_closed || _stored.isEmpty) return;
+    final oldest = _stored.values.reduce((a, b) => a.isBefore(b) ? a : b);
+    final remaining = oldest.add(reportHistoryWindow).difference(_clock());
+    _expiryTimer = Timer(
+      remaining.isNegative
+          ? Duration.zero
+          : remaining + const Duration(milliseconds: 1),
+      () {
+        _expiryRequested = true;
+        _write();
+      },
+    );
+  }
+
+  static DateTime _entryTime(Json entry) =>
+      DateTime.parse(entry['time'] as String).toUtc();
+
+  List<Json> snapshot() {
+    _pruneMemory();
+    return List.unmodifiable(_entries);
+  }
 
   Json read(int after, int limit) {
+    _pruneMemory();
     final entries = _entries
         .where((e) => (e['sequence'] as int) > after)
         .take(limit)
@@ -219,7 +350,8 @@ final class RecoveryLog {
     return {
       'entries': entries,
       'nextCursor': next,
-      'hasMore': next < _sequence,
+      'hasMore':
+          _entries.isNotEmpty && next < (_entries.last['sequence'] as int),
       'historyGap':
           (_historyGap && after == 0) ||
           (_entries.isNotEmpty &&
@@ -234,6 +366,7 @@ final class RecoveryLog {
 
   Future<void> _close() async {
     _closed = true;
+    _expiryTimer?.cancel();
     await _opening;
     while (_writing != null) {
       await _writing;
@@ -270,6 +403,10 @@ final class RecoveryLog {
         _position(sequence) != position) {
       throw const FormatException();
     }
+    return _entry(sequence, _recordFromEntry(entry));
+  }
+
+  RecoveryRecord _recordFromEntry(Json entry) {
     final state = entry['state'] as Json;
     final stage = state['stage'] as String?;
     final cause = state['cause'] as String?;
@@ -279,14 +416,15 @@ final class RecoveryLog {
         (delay != null && (delay < 1 || delay > 30))) {
       throw const FormatException();
     }
-    return _entry(sequence, (
+    return (
       time: DateTime.parse(entry['time'] as String).toUtc(),
       event: RecoveryEvent.values.byName(entry['event'] as String),
       stage: stage == null ? null : RecoveryStage.values.byName(stage),
       cause: cause == null ? null : RecoveryCause.values.byName(cause),
       rpcCode: rpcCode,
       delaySeconds: delay,
-    ));
+      traceId: diagnosticTraceId(state['traceId']),
+    );
   }
 
   Json _entry(int sequence, RecoveryRecord record) => {
@@ -299,6 +437,7 @@ final class RecoveryLog {
       'cause': ?record.cause?.name,
       'rpcCode': ?record.rpcCode,
       'delaySeconds': ?record.delaySeconds,
+      'traceId': ?record.traceId,
     },
   };
 }

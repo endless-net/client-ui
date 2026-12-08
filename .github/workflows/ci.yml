@@ -10,6 +10,21 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: credential.https://github.com/endless-net/client-diagnostics.git.useHttpPath
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: credential.https://github.com/endless-net/client-diagnostics.git.helper
+  GIT_CONFIG_VALUE_1: >-
+    !f() { if test "$1" = get && test -n "${DIAGNOSTICS_API_READ_TOKEN:-}"; then
+    while IFS= read -r line; do case "$line" in
+    protocol=https) https=1;; host=github.com) github=1;;
+    path=endless-net/client-diagnostics.git) repository=1;; esac; done;
+    test "${https:-}${github:-}${repository:-}" = 111 || return 0;
+    printf '%s\n' username=x-access-token "password=$DIAGNOSTICS_API_READ_TOKEN";
+    fi; }; f
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
@@ -36,7 +51,12 @@ jobs:
           test "$ID" = ubuntu
           test "$VERSION_ID" = 26.04
       - name: Flutter application checks
-        run: go run ./scripts/ci check
+        shell: bash
+        env:
+          DIAGNOSTICS_API_READ_TOKEN: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v0.')) && secrets.DIAGNOSTICS_API_READ_TOKEN || '' }}
+        run: |
+          test -n "${DIAGNOSTICS_API_READ_TOKEN:-}" || { echo '::error::Private Diagnostics SDK access requires a trusted push and a read-only token'; exit 1; }
+          go run ./scripts/ci check
       - name: Shared Flutter library unit checks
         run: go run ./scripts/ci library
 
@@ -122,7 +142,14 @@ jobs:
           ENDLESSNET_ANDROID_KEY_PASSWORD: ${{ matrix.target == 'android-universal' && startsWith(github.ref, 'refs/tags/v0.') && secrets.ANDROID_KEY_PASSWORD || '' }}
           ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           GH_TOKEN: ${{ github.token }}
-        run: go run ./scripts/ci build --target "$BUILD_TARGET"
+          ENDLESSNET_DIAGNOSTICS_ORIGIN: ${{ vars.ENDLESSNET_DIAGNOSTICS_ORIGIN }}
+          DIAGNOSTICS_API_READ_TOKEN: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v0.')) && secrets.DIAGNOSTICS_API_READ_TOKEN || '' }}
+        run: |
+          test -n "${DIAGNOSTICS_API_READ_TOKEN:-}" || { echo '::error::Private Diagnostics SDK access requires a trusted push and a read-only token'; exit 1; }
+          if [[ "$BUILD_TARGET" == windows-amd64 && "$GITHUB_REF" == refs/tags/v0.* ]]; then
+            test -n "${ENDLESSNET_DIAGNOSTICS_ORIGIN:-}" || { echo '::error::Windows releases require the Diagnostics HTTPS origin'; exit 1; }
+          fi
+          go run ./scripts/ci build --target "$BUILD_TARGET"
       - name: Windows native unit tests
         if: runner.os == 'Windows'
         shell: pwsh
