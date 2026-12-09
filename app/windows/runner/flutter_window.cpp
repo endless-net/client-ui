@@ -56,7 +56,7 @@ bool FlutterWindow::OnCreate() {
   taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
   EnsureTrayIcon(GetHandle());
   if (update_lifecycle::SamePath(update_lifecycle::ModulePath(),
-      update_lifecycle::InstallDirectory() + L"\\endlessnet_client_ui.exe")) {
+      update_lifecycle::InstallDirectory() + L"\\EndlessNet.exe")) {
     SetTimer(GetHandle(), kUpdateLifecycleTimer, 500, nullptr);
   }
   return true;

@@ -33,7 +33,7 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot prepare installation configuration' }
     $ServiceProfile = Join-Path $work 'service.json'
     $UiPolicy = Join-Path $work 'policy.json'
-    foreach ($file in (Join-Path $ClientBundle 'client.exe'), (Join-Path $ClientBundle 'wintun.dll'), (Join-Path $ClientBundle 'wireguard.dll'), (Join-Path $UIBundle 'endlessnet_client_ui.exe')) {
+    foreach ($file in (Join-Path $ClientBundle 'client.exe'), (Join-Path $ClientBundle 'wintun.dll'), (Join-Path $ClientBundle 'wireguard.dll'), (Join-Path $UIBundle 'EndlessNet.exe')) {
         $stream = [IO.File]::OpenRead($file)
         try {
             $reader = [IO.BinaryReader]::new($stream)
@@ -43,7 +43,7 @@ try {
             if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "Expected Windows x64 image: $file" }
         } finally { $stream.Dispose() }
     }
-    $uiVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $UIBundle 'endlessnet_client_ui.exe'))
+    $uiVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $UIBundle 'EndlessNet.exe'))
     if ((@($uiVersion.FileMajorPart,$uiVersion.FileMinorPart,$uiVersion.FileBuildPart) -join '.') -cne $Version.TrimStart('v')) {
         throw 'UI executable version must match MSI version'
     }
@@ -110,7 +110,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $work 'native/Release/endlessnet_update_launcher.exe') -Destination $bundle
     if ($Sign) {
         if (-not $CertificateThumbprint) { throw 'CertificateThumbprint is required for signing' }
-        & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 (Join-Path $bundle 'endlessnet_client_ui.exe')
+        & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 (Join-Path $bundle 'EndlessNet.exe')
         if ($LASTEXITCODE) { throw 'UI publisher signing failed' }
         $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertificateThumbprint"
         $signature = Set-AuthenticodeSignature -LiteralPath (Join-Path $bundle 'install-update.ps1') -Certificate $certificate -HashAlgorithm SHA256

@@ -153,6 +153,12 @@ func TestWiXTransactions(t *testing.T) {
 			expect("RegistryValue", "Name", "OwnerSid", "Value", "[ENDLESSNET_OWNER_SID]")
 			expect("Environment", "Id", "CliPath", "System", "yes")
 			if ui {
+				expect("File", "Id", "UiExe", "Source", filepath.Join(o.ui, "EndlessNet.exe"))
+				expect("Environment", "Id", "CliPath", "Value", "[AppRoot]cli")
+				cliDirectory := tree.find("Directory", "Name", "cli")
+				if cliDirectory == nil || cliDirectory.find("File", "Source", filepath.Join(o.bundle, "endlessnet.exe")) == nil {
+					t.Fatal("combined installer must place the CLI in its own directory")
+				}
 				expect("CustomAction", "Id", "RegisterUpdateTasks", "Impersonate", "no")
 				expect("CustomAction", "Id", "RegisterUpdateTasks", "Execute", "deferred")
 				expect("CustomAction", "Id", "RegisterUpdateTasks", "ExeCommand", "--register")
@@ -175,6 +181,7 @@ func TestWiXTransactions(t *testing.T) {
 					t.Fatal("accepted collision between bundle paths")
 				}
 			} else {
+				expect("Environment", "Id", "CliPath", "Value", "[AppRoot]")
 				expect("Launch", "", "", "Condition", "Installed OR NOT ENDLESSNET_COMBINED_PRODUCT")
 				expect("Component", "Guid", uuid5(code, "installation-id"), "NeverOverwrite", "yes")
 				if strings.Contains(string(data), "private.log") || tree.find("Shortcut", "", "") != nil {

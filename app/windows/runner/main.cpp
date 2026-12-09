@@ -21,7 +21,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   std::unique_ptr<update_lifecycle::Instance> instance_guard;
   if (update_lifecycle::SamePath(update_lifecycle::ModulePath(),
-      update_lifecycle::InstallDirectory() + L"\\endlessnet_client_ui.exe")) {
+      update_lifecycle::InstallDirectory() + L"\\EndlessNet.exe")) {
     if (update_lifecycle::StopRequested()) return 0;
     instance_guard = std::make_unique<update_lifecycle::Instance>(L"Local\\EndlessNet.ClientUI.Window.v1");
     if (!instance_guard->valid()) return ERROR_ACCESS_DENIED;

@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "ru.endlessnet" "\0"
-            VALUE "FileDescription", "endlessnet_client_ui" "\0"
+            VALUE "FileDescription", "EndlessNet" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "endlessnet_client_ui" "\0"
+            VALUE "InternalName", "EndlessNet" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 ru.endlessnet. All rights reserved." "\0"
-            VALUE "OriginalFilename", "endlessnet_client_ui.exe" "\0"
-            VALUE "ProductName", "endlessnet_client_ui" "\0"
+            VALUE "OriginalFilename", "EndlessNet.exe" "\0"
+            VALUE "ProductName", "EndlessNet" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

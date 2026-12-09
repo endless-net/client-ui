@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 try {
     if ($Mode -eq 'Info') {
-        $exe = Join-Path $PSScriptRoot 'endlessnet_client_ui.exe'
+        $exe = Join-Path $PSScriptRoot 'EndlessNet.exe'
         $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
         Write-Output (@($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart) -join '.')
         exit 0

@@ -83,7 +83,7 @@ function Assert-InstallerIdentity([string]$Path) {
 }
 
 function Test-AppProcessesExited {
-    foreach ($process in @(Get-Process -Name endlessnet_client_ui,endlessnet_update_agent,endlessnet_update_launcher -ErrorAction SilentlyContinue)) {
+    foreach ($process in @(Get-Process -Name EndlessNet,endlessnet_update_agent,endlessnet_update_launcher -ErrorAction SilentlyContinue)) {
         try {
             $path = $process.Path
             if (-not $path -or $path -ieq (Join-Path $PSScriptRoot ($process.ProcessName + '.exe'))) { return $false }
@@ -137,7 +137,7 @@ try {
         if ([IO.File]::GetAttributes($statusPath) -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid status' }
         $previous = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
     }
-    $exe = Join-Path $PSScriptRoot 'endlessnet_client_ui.exe'
+    $exe = Join-Path $PSScriptRoot 'EndlessNet.exe'
     $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
     $current = [version](@($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart) -join '.')
     if ($Recover) {

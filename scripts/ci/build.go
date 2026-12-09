@@ -144,7 +144,7 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 	switch a.Target.OS {
 	case "windows":
 		source = filepath.Join(app, "build/windows/x64/runner/Release")
-		binary = filepath.Join(source, "endlessnet_client_ui.exe")
+		binary = filepath.Join(source, "EndlessNet.exe")
 	case "darwin":
 		source = filepath.Join(app, "build/macos/Build/Products/Release")
 		bundles, err := filepath.Glob(filepath.Join(source, "*.app"))

@@ -9,7 +9,7 @@ if (-not [string]::Equals($PSScriptRoot, $installed, [StringComparison]::Ordinal
 # the transaction. Normal schema-1 worker state and its retry budget stay intact.
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'EndlessNet\Client\updates'
 $boot = Get-UpdateBootId
-$v = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $PSScriptRoot 'endlessnet_client_ui.exe'))
+$v = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $PSScriptRoot 'EndlessNet.exe'))
 $version = [version](@($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart) -join '.')
 $waiting = [Diagnostics.Stopwatch]::StartNew()
 while ($true) {

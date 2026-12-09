@@ -87,7 +87,7 @@ void ValidateTask(ITaskService* service, const std::wstring& owner, bool agent) 
   BSTR path = nullptr, arguments = nullptr;
   exec->get_Path(&path); exec->get_Arguments(&arguments);
   Require(update_lifecycle::SamePath(path, update_lifecycle::InstallDirectory() +
-      (agent ? L"\\endlessnet_update_launcher.exe" : L"\\endlessnet_client_ui.exe")), "fixed installed executable");
+      (agent ? L"\\endlessnet_update_launcher.exe" : L"\\EndlessNet.exe")), "fixed installed executable");
   const std::wstring args(arguments ? arguments : L"");
   Require(agent ? args.empty() : args.find(L"--runtime-instance") != std::wstring::npos, "fixed launch configuration");
   SysFreeString(path); SysFreeString(arguments);

@@ -94,7 +94,7 @@ inline bool ProcessesExited(const std::wstring& directory, DWORD except = 0) {
   if (Process32FirstW(snapshot, &entry)) do {
     if (entry.th32ProcessID == except) continue;
     const std::wstring name(entry.szExeFile);
-    if (_wcsicmp(name.c_str(), L"endlessnet_client_ui.exe") &&
+    if (_wcsicmp(name.c_str(), L"EndlessNet.exe") &&
         _wcsicmp(name.c_str(), L"endlessnet_update_agent.exe") &&
         _wcsicmp(name.c_str(), L"endlessnet_update_launcher.exe")) continue;
     const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);

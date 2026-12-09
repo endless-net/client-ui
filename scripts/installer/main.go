@@ -40,7 +40,7 @@ var settingPattern = regexp.MustCompile("^ENDLESSNET_CLIENT_[A-Z0-9_]+$")
 var decimal = regexp.MustCompile("^[0-9]+$")
 
 var payload = []string{"client.exe", "endlessnet.exe", "wintun.dll", "WINTUN-LICENSE.txt", "wireguard.dll", "WIREGUARD-NT-LICENSE.txt"}
-var uiPayload = []string{"endlessnet_client_ui.exe", "endlessnet_updater.exe", "endlessnet_update_agent.exe", "endlessnet_update_launcher.exe", "release-verify.exe", "install-update.ps1", "release-signature.ps1", "update-worker.ps1", "update-policy.ps1", "update-finalize.ps1"}
+var uiPayload = []string{"EndlessNet.exe", "endlessnet_updater.exe", "endlessnet_update_agent.exe", "endlessnet_update_launcher.exe", "release-verify.exe", "install-update.ps1", "release-signature.ps1", "update-worker.ps1", "update-policy.ps1", "update-finalize.ps1"}
 
 func uuidText(b []byte) string {
 	value := hex.EncodeToString(b)
@@ -215,6 +215,11 @@ func bundleFiles(bundle, cli, ui string) (map[string]string, error) {
 				return err
 			}
 			relative = filepath.ToSlash(relative)
+			// Windows filenames are case-insensitive: keep the CLI separate
+			// from the graphical EndlessNet.exe in the combined installation.
+			if root == bundle && strings.EqualFold(relative, "endlessnet.exe") {
+				relative = "cli/endlessnet.exe"
+			}
 			key := strings.ToLower(relative)
 			if seen[key] {
 				return fmt.Errorf("conflicting bundle file: %s", relative)
@@ -356,11 +361,11 @@ func (o renderOptions) render() error {
 		switch relative {
 		case "client.exe":
 			id = "ClientExe"
-		case "endlessnet_client_ui.exe":
+		case "EndlessNet.exe":
 			id = "UiExe"
 		case "endlessnet_update_launcher.exe":
 			id = "UpdateLauncherExe"
-		case "endlessnet.exe":
+		case "endlessnet.exe", "cli/endlessnet.exe":
 			if !isUI {
 				id = "CliExe"
 			}
@@ -375,8 +380,12 @@ func (o renderOptions) render() error {
 			// registration action adds the validated installation owner later.
 			node.add("ServiceInstall", "Id", "UpdateService", "Name", "endlessnet-updater", "DisplayName", "EndlessNet Updater", "Type", "ownProcess", "Start", "demand", "ErrorControl", "normal", "Account", "LocalSystem").add("PermissionEx", "Sddl", "D:P(A;;GA;;;SY)(A;;GA;;;BA)")
 			node.add("ServiceControl", "Id", "UpdateControl", "Name", "endlessnet-updater", "Stop", "both", "Remove", "uninstall", "Wait", "yes")
-		case "endlessnet.exe":
-			node.add("Environment", "Id", "CliPath", "Name", "PATH", "Value", "[AppRoot]", "Action", "set", "Part", "last", "System", "yes")
+		case "endlessnet.exe", "cli/endlessnet.exe":
+			cliPath := "[AppRoot]"
+			if isUI {
+				cliPath += "cli"
+			}
+			node.add("Environment", "Id", "CliPath", "Name", "PATH", "Value", cliPath, "Action", "set", "Part", "last", "System", "yes")
 		}
 	}
 	owner := component(data, "installation-owner", true)

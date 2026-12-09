@@ -20,6 +20,10 @@ Functional и component design tests библиотеки запускаются
 
 Windows11 x64: установите единый MSI и запустите EndlessNet из меню «Пуск».
 Он содержит Flutter UI, Client как фоновую службу, CLI и необходимые библиотеки.
+Графическое приложение запускается командой PowerShell
+`& 'C:\Program Files\EndlessNet\EndlessNet.exe'`.
+В едином установщике консольный `endlessnet.exe` находится в подпапке `cli`,
+которая добавляется в `PATH`; имена GUI и CLI не конфликтуют в Windows.
 При добавлении UI к установленному Client сохраняются identity, регистрация и
 настройки службы. Общий сервер — `https://endlessnet.ru`, ручные JSON не нужны.
 UI обнаруживает текущий runtime через защищённые machine settings и OS-auth pipe;
@@ -362,7 +366,7 @@ instance остаётся исходный `--config <config.json>`; автом�
 массив `args` из конфигурации. Заполните путь и `clientId` в команде PowerShell.
 
 ```powershell
-codex mcp add endlessnet-client-ui -- 'C:\путь\endlessnet_client_ui.exe' --mcp-stdio --client 'clientId-из-окна'
+codex mcp add endlessnet-client-ui -- 'C:\путь\EndlessNet.exe' --mcp-stdio --client 'clientId-из-окна'
 ```
 
 Codex запускает тот же EXE в режиме stdio. Оставьте EndlessNet запущенным.

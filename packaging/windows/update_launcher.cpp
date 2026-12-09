@@ -31,7 +31,7 @@ std::wstring Escape(const std::wstring& text) {
 }
 std::wstring TaskXml(const std::wstring& owner, bool agent) {
   const auto directory = update_lifecycle::InstallDirectory();
-  const auto command = directory + (agent ? L"\\endlessnet_update_launcher.exe" : L"\\endlessnet_client_ui.exe");
+  const auto command = directory + (agent ? L"\\endlessnet_update_launcher.exe" : L"\\EndlessNet.exe");
   const auto arguments = agent ? L"" : L"--config \"" + update_lifecycle::DataDirectory() +
       L"\\launch-policy.json\" --runtime-instance \"" + update_lifecycle::DataDirectory() + L"\\runtime-instance\"";
   return L"<Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">"
