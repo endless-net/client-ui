@@ -128,6 +128,37 @@ final class StreamingFixture extends ConnectivityFixture {
 }
 
 void main() {
+  test(
+    'peer suite observations preserve confirmed state independently of intent',
+    () async {
+      const suite = 'noise-ikhfs-psk2-x25519-mlkem768-chachapoly-blake2s';
+      final client = ConnectivityFixture();
+      final c = controller(client);
+      addTearDown(c.dispose);
+      client.value.peerTransports.add(
+        api.PeerTransportStatus(
+          peerId: 'peer',
+          requestedCryptoSuite: suite,
+        ),
+      );
+      await c.bind(profile());
+      expect(c.snapshot!.peerTransports.single.requestedCryptoSuite, suite);
+      expect(c.snapshot!.peerTransports.single.establishedCryptoSuite, isEmpty);
+
+      client.value.peerTransports.single.establishedCryptoSuite = suite;
+      await c.refresh();
+      final confirmed = c.snapshot!;
+      expect(confirmed.peerTransports.single.establishedCryptoSuite, suite);
+      // A caller cannot mutate the controller's accepted snapshot.
+      confirmed.peerTransports.single.establishedCryptoSuite = '';
+      expect(c.snapshot!.peerTransports.single.establishedCryptoSuite, suite);
+
+      client.value.peerTransports.single.establishedCryptoSuite = '';
+      await c.refresh();
+      expect(c.snapshot!.peerTransports.single.requestedCryptoSuite, suite);
+      expect(c.snapshot!.peerTransports.single.establishedCryptoSuite, isEmpty);
+    },
+  );
   test('same-revision transitions arrive in order; a sequence gap revokes freshness', () async {
     final journal = UiDiagnostics();
     UiDiagnostics.active = journal;

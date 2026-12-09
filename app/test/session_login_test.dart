@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -28,17 +29,22 @@ api.SnapshotMetadata metadata() => api.SnapshotMetadata(
 SessionLoginCorrelation correlation({
   String id = requestId,
   String node = 'original-node',
+  api.SessionLoginPurpose purpose =
+      api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION,
 }) => SessionLoginCorrelation(
   profileId: profileId,
   controlOrigin: origin,
   nodeId: node,
   requestId: id,
+  purpose: purpose,
 );
 
 final class Remote implements SessionLoginClient {
   int mutations = 0, reads = 0;
   int sessionReads = 0;
   bool failFreshSession = false;
+  api.SessionLoginPurpose purpose =
+      api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION;
   bool lose = false,
       missing = false,
       wrongDigest = false,
@@ -53,6 +59,7 @@ final class Remote implements SessionLoginClient {
   );
   api.SessionLoginAttempt receipt(String id) => api.SessionLoginAttempt(
     requestId: id,
+    purpose: purpose,
     attemptId: 'attempt',
     profileId: foreign ? 'foreign-profile' : profileId,
     phase: api.SessionLoginPhase.SESSION_LOGIN_PHASE_AWAITING_CONFIRMATION,
@@ -129,7 +136,7 @@ final class Remote implements SessionLoginClient {
   ) async {
     mutations++;
     sent = api.StartSessionLoginRequest.fromBuffer(request.writeToBuffer());
-    current = receipt(request.requestId);
+    current = receipt(request.requestId)..purpose = request.purpose;
     if (lose) throw TimeoutException('lost ACK');
     return api.SessionLoginAttempt.fromBuffer(current!.writeToBuffer());
   }
@@ -170,6 +177,45 @@ SessionLoginController controller(
 );
 
 void main() {
+  test('ordinary login requires Node and rejects an unknown purpose', () async {
+    final r = Remote()..node = '';
+    final c = controller(r, Store());
+    addTearDown(c.dispose);
+    await c.bind(profile());
+    await c.start();
+    expect(c.canStart, isFalse);
+    expect(r.mutations, 0);
+    r.node = 'original-node';
+    r.current = r.receipt(requestId)
+      ..purpose = api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_UNSPECIFIED;
+    await c.refresh();
+    expect(c.browserAction, isNull);
+    expect(r.mutations, 0);
+  });
+  test(
+    'journal accepts only the current ordinary format without conversion',
+    () {
+      final current = correlation();
+      expect(
+        SessionLoginCorrelation.decode(current.encode()).same(current),
+        isTrue,
+      );
+      final fourField = utf8.encode(
+        jsonEncode({
+          'profile': profileId,
+          'origin': origin,
+          'node': 'original-node',
+          'request': requestId,
+        }),
+      );
+      expect(
+        () => SessionLoginCorrelation.decode(fourField),
+        throwsFormatException,
+      );
+      expect(() => correlation(node: '').validate(), throwsFormatException);
+    },
+  );
+
   test('reopen selects newer current success after original deadline without a mutation', () async {
     final r = Remote();
     r.history[requestId] = r.receipt(requestId)

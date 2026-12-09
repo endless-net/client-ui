@@ -172,7 +172,9 @@ final class UiSession {
     final login = sessionLogin;
     if (!_sessionRefreshPending || login == null || login.busy) return;
     _sessionRefreshPending = false;
-    if (login.registered && !login.sessionActive) unawaited(login.refresh());
+    if (login.registered && !login.sessionActive) {
+      unawaited(login.refresh());
+    }
   }
 
   void _observeSession() {

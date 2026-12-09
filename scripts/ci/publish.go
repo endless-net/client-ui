@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/endless-net/client-ui/tooling/internal/releaseproof"
 )
 
 type releaseAsset struct {
@@ -208,8 +211,13 @@ func (r runner) publish(ctx context.Context, p profile, out string) error {
 	}
 	manifest := filepath.Join(out, "windows-update.json")
 	signature := filepath.Join(out, "windows-update.sig")
+	public, err := hex.DecodeString(os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY"))
+	if err != nil || len(public) != releaseproof.PublicKeySize {
+		return errors.New("expected ML-DSA-65 release public key")
+	}
 	if err := writeJSON(manifest, map[string]any{
-		"schema": 1, "repository": repository, "version": tag[1:], "commit": head,
+		"schema": releaseproof.Schema, "algorithm": releaseproof.Algorithm, "key_id": releaseproof.KeyID(public),
+		"repository": repository, "version": tag[1:], "commit": head,
 		"msi": map[string]any{"sha256": assets[msi], "size": size}, "assets": assets,
 	}); err != nil {
 		return err

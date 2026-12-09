@@ -219,7 +219,6 @@ final class ConnectivityController extends ChangeNotifier {
 
   bool get loginRequired => _hasReason('client.connection.login_required');
   bool get retryScheduled => _hasReason('client.connection.retry_scheduled');
-
   bool get canConnect => !_mutating && _connectAllowed;
   bool get _connectAllowed =>
       _eligible &&

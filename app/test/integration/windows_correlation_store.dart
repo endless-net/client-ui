@@ -118,6 +118,7 @@ Future<void> main(List<String> args) async {
     require(await invoke('locked', file) == 'LOCKED');
     await held.saveSessionLogin(
       const SessionLoginCorrelation(
+        purpose: api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION,
         profileId: profile,
         controlOrigin: origin,
         nodeId: 'original-node',

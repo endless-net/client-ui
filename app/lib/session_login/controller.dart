@@ -173,7 +173,8 @@ final class SessionLoginController extends ChangeNotifier {
       throw ClientCallFailure.protocol('getStatus', 'nodeChanged');
     }
     _node = status.nodeId;
-    _registered = true;
+    _registered = _node.isNotEmpty;
+    _checkMetadata(status.metadata);
     final response = await _client
         .session(api.GetSessionRequest(profile: _ref), _timeout)
         .timeout(_timeout);
@@ -188,7 +189,11 @@ final class SessionLoginController extends ChangeNotifier {
       _profile!.controlOrigin,
     );
     if (!_current(epoch)) return;
-    if (_correlation != null && _correlation!.nodeId != _node) {
+    _correlation?.validate();
+    if (_correlation != null &&
+        (_correlation!.profileId != _profile!.id ||
+            _correlation!.controlOrigin != _profile!.controlOrigin ||
+            _correlation!.nodeId.isNotEmpty && _correlation!.nodeId != _node)) {
       throw ClientCallFailure.protocol(null, 'storedNodeMismatch');
     }
     if (_correlation == null && response.hasLoginAttempt()) {
@@ -199,6 +204,7 @@ final class SessionLoginController extends ChangeNotifier {
         controlOrigin: _profile!.controlOrigin,
         nodeId: _node,
         requestId: a.requestId,
+        purpose: a.purpose,
       );
       await _store.saveSessionLogin(c);
       if (!_current(epoch)) return;
@@ -255,6 +261,7 @@ final class SessionLoginController extends ChangeNotifier {
               controlOrigin: _profile!.controlOrigin,
               nodeId: _node,
               requestId: fresh.loginAttempt.requestId,
+              purpose: fresh.loginAttempt.purpose,
             );
             await _store.saveSessionLogin(selected);
             if (!_current(epoch)) return;
@@ -331,6 +338,7 @@ final class SessionLoginController extends ChangeNotifier {
           controlOrigin: _profile!.controlOrigin,
           nodeId: _node,
           requestId: _requestId(),
+          purpose: api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION,
         );
         if (c.requestId == _correlation?.requestId) {
           throw ClientCallFailure.protocol(null, 'repeatedRequestId');
@@ -348,6 +356,7 @@ final class SessionLoginController extends ChangeNotifier {
             api.StartSessionLoginRequest(
               profile: _ref,
               requestId: _correlation!.requestId,
+              purpose: _correlation!.purpose,
               mutation: api.MutationContext(
                 expectedInstanceId: _metadata!.instanceId,
                 expectedRevision: _metadata!.revision,
@@ -377,6 +386,8 @@ final class SessionLoginController extends ChangeNotifier {
 
   void _validateAttempt(api.SessionLoginAttempt a, String request) {
     if (a.requestId != request ||
+        !const [api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION]
+            .contains(a.purpose) ||
         a.profileId != _profile!.id ||
         a.attemptId.isEmpty ||
         !a.hasMetadata() ||
@@ -402,6 +413,9 @@ final class SessionLoginController extends ChangeNotifier {
 
   void _accept(api.SessionLoginAttempt a) {
     _validateAttempt(a, _correlation!.requestId);
+    if (a.purpose != _correlation!.purpose) {
+      throw ClientCallFailure.protocol(null, 'loginPurposeChanged');
+    }
     final old = _attempt;
     if (old != null &&
         old.requestId == a.requestId &&

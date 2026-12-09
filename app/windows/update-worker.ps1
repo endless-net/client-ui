@@ -189,7 +189,7 @@ try {
     try {
         $http.DefaultRequestHeaders.UserAgent.ParseAdd('EndlessNet-Updater')
         $manifest = Save-ReleaseAsset 'windows-update.json' 16384
-        $proof = Save-ReleaseAsset 'windows-update.sig' 64
+        $proof = Save-ReleaseAsset 'windows-update.sig' 4608
         $ledger.reason = 'verifyRelease'
         $ledger.terminal = $true
         $release = Read-SignedRelease $manifest $proof

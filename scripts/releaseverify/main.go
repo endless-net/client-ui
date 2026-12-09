@@ -1,12 +1,13 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/endless-net/client-ui/tooling/internal/releaseproof"
 )
 
 // Set by the MSI build from the release channel public key.
@@ -30,15 +31,15 @@ func main() {
 		os.Exit(1)
 	}
 	public, err := hex.DecodeString(publicKeyHex)
-	if err != nil || len(public) != ed25519.PublicKeySize {
+	if err != nil || len(public) != releaseproof.PublicKeySize {
 		os.Exit(1)
 	}
-	message, err := boundedFile(os.Args[1], 16384)
+	message, err := boundedFile(os.Args[1], releaseproof.ManifestLimit)
 	if err != nil {
 		os.Exit(1)
 	}
-	signature, err := boundedFile(os.Args[2], ed25519.SignatureSize)
-	if err != nil || !ed25519.Verify(public, message, signature) {
+	signature, err := boundedFile(os.Args[2], releaseproof.DetachedLimit)
+	if err != nil || releaseproof.VerifyDetached(public, message, signature) != nil {
 		os.Exit(1)
 	}
 	fmt.Println(base64.StdEncoding.EncodeToString(message))

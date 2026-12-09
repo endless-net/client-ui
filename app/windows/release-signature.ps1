@@ -2,10 +2,11 @@ $ReleaseVerifier = Join-Path $PSScriptRoot 'release-verify.exe'
 
 function Read-SignedRelease([string]$Manifest, [string]$Signature) {
     $encoded = & $ReleaseVerifier $Manifest $Signature
-    if ($LASTEXITCODE -ne 0) { throw 'Invalid Ed25519 release proof' }
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid ML-DSA-65 release proof' }
     $bytes = [Convert]::FromBase64String($encoded)
     $release = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
-    if ($release.schema -cne 1 -or $release.repository -cne 'endless-net/client-ui' -or
+    if ($release.schema -cne 2 -or $release.algorithm -cne 'ml-dsa-65' -or
+        $release.key_id -cnotmatch '^ml-dsa-65:[0-9a-f]{64}$' -or $release.repository -cne 'endless-net/client-ui' -or
         $release.version -cnotmatch '^0\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})$' -or
         $release.commit -cnotmatch '^[0-9a-f]{40}$' -or
         $release.msi.sha256 -cnotmatch '^[0-9a-f]{64}$' -or

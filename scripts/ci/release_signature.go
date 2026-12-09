@@ -1,31 +1,45 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"errors"
 	"os"
+
+	"github.com/endless-net/client-ui/tooling/internal/releaseproof"
 )
 
 func signReleaseManifest(manifest, signature string) error {
 	seed, err := hex.DecodeString(os.Getenv("WINDOWS_UPDATE_SEED"))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return errors.New("expected Ed25519 release seed")
+	if err != nil || len(seed) != mldsa.PrivateKeySize {
+		return errors.New("expected ML-DSA-65 release seed")
 	}
+	defer clear(seed)
 	public, err := hex.DecodeString(os.Getenv("WINDOWS_UPDATE_PUBLIC_KEY"))
-	if err != nil || len(public) != ed25519.PublicKeySize {
-		return errors.New("expected Ed25519 release public key")
+	if err != nil || len(public) != releaseproof.PublicKeySize {
+		return errors.New("expected ML-DSA-65 release public key")
 	}
 	message, err := os.ReadFile(manifest)
 	if err != nil {
 		return err
 	}
-	if len(message) > 16384 {
-		return errors.New("release manifest exceeds size limit")
+	if err := releaseproof.ValidateManifest(message, public); err != nil {
+		return err
 	}
-	proof := ed25519.Sign(ed25519.NewKeyFromSeed(seed), message)
-	if !ed25519.Verify(public, message, proof) {
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
+	if err != nil {
+		return err
+	}
+	proof, err := key.Sign(nil, message, nil)
+	if err != nil {
+		return err
+	}
+	if releaseproof.Verify(public, message, proof) != nil {
 		return errors.New("release seed differs from pinned key")
 	}
-	return os.WriteFile(signature, proof, 0644)
+	encoded, err := releaseproof.EncodeDetached(public, message, proof)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(signature, encoded, 0644)
 }
