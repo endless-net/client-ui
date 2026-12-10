@@ -746,6 +746,7 @@ class _MainAppState extends State<MainApp> {
       simple: true,
       hostname: host,
       onStart: session.startEnrollment,
+      onRestart: session.restartEnrollment,
       serverTrust: session.trust,
       now: DateTime.now,
       openBrowser: session.openBrowser,

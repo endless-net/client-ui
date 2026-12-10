@@ -46,6 +46,17 @@ class MemoryCorrelation implements CorrelationStore {
     String controlOrigin,
   ) async => records[profileId];
   @override
+  Future<void> replace(
+    EnrollmentCorrelation previous,
+    EnrollmentCorrelation next,
+  ) async {
+    if (records[previous.profileId] != previous) {
+      throw StateError('stale replacement');
+    }
+    await save(next);
+  }
+
+  @override
   Future<void> save(EnrollmentCorrelation record) async {
     if (failSave) throw StateError('synthetic storage failure');
     await pendingSave?.future;
@@ -96,6 +107,7 @@ class FakeClient implements EnrollmentClient {
     Duration timeout,
   ) async => throw UnimplementedError('trust fixture required');
 
+  api.EnrollmentAttempt Function(api.EnrollRequest)? enrollResult;
   bool lostEnroll = false;
   ClientCallFailure? enrollFailure;
   ClientCallFailure? lookupFailure;
@@ -176,7 +188,7 @@ class FakeClient implements EnrollmentClient {
     sent = api.EnrollRequest.fromBuffer(request.writeToBuffer());
     if (enrollFailure != null) throw enrollFailure!;
     if (lostEnroll) throw TimeoutException('synthetic lost response');
-    return value;
+    return enrollResult?.call(request) ?? value;
   }
 
   @override

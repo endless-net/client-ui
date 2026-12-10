@@ -142,6 +142,40 @@ final class JournalCorrelationStore
     await _storageIO('correlation.flush', _io.flush);
   });
 
+  @override
+  Future<void> replace(
+    EnrollmentCorrelation previous,
+    EnrollmentCorrelation next,
+  ) => _run(() async {
+    final existing = await _storageIO(
+      'correlation.read',
+      () => _io.read(maxBytes),
+    );
+    final rows = CorrelationJournal.decode(existing);
+    final old = rows[(previous.profileId, previous.controlOrigin)];
+    if (old == null ||
+        !CorrelationJournal._immutableEqual(old, previous) ||
+        old.recoveryDeadline != previous.recoveryDeadline ||
+        next.profileId != previous.profileId ||
+        next.controlOrigin != previous.controlOrigin ||
+        next.requestId == previous.requestId ||
+        next.recoveryDeadline != null) {
+      throw const CorrelationStoreFailure(CorrelationStoreProblem.conflict);
+    }
+    rows.remove((previous.profileId, previous.controlOrigin));
+    final frame = CorrelationJournal.append(
+      existing,
+      rows,
+      next,
+      predecessor: previous.requestId,
+    );
+    if (existing.length + frame.length > maxBytes) {
+      throw const CorrelationStoreFailure(CorrelationStoreProblem.full);
+    }
+    await _storageIO('correlation.append', () => _io.append(frame));
+    await _storageIO('correlation.flush', _io.flush);
+  });
+
   Future<void> close() {
     _closing = true;
     return _close ??= () async {
@@ -292,7 +326,12 @@ final class CorrelationJournal {
       }
 
       try {
-        final profile = field();
+        var profile = field();
+        String? predecessor;
+        if (profile == '@ENR003') {
+          predecessor = field();
+          profile = field();
+        }
         if (profile == '@REV006') {
           RevocationCorrelation.decode(body.sublist(offset));
           pos = end + _hashBytes;
@@ -311,6 +350,18 @@ final class CorrelationJournal {
         final mode = api.EnrollmentMode.valueOf(tail.getUint32(0));
         final deadline = tail.getInt64(4);
         if (mode == null || deadline < 0) _bad();
+        if (predecessor != null) {
+          final old = rows[(profile, origin)];
+          if (old == null ||
+              old.requestId != predecessor ||
+              uuid == predecessor ||
+              deadline != 0) {
+            throw const CorrelationStoreFailure(
+              CorrelationStoreProblem.conflict,
+            );
+          }
+          rows.remove((profile, origin));
+        }
         _merge(
           rows,
           EnrollmentCorrelation(
@@ -337,8 +388,9 @@ final class CorrelationJournal {
   static Uint8List append(
     Uint8List existing,
     Map<(String, String), EnrollmentCorrelation> rows,
-    EnrollmentCorrelation c,
-  ) {
+    EnrollmentCorrelation c, {
+    String? predecessor,
+  }) {
     final old = rows[(c.profileId, c.controlOrigin)];
     _merge(rows, c);
     if (old != null && old.recoveryDeadline == c.recoveryDeadline) {
@@ -346,6 +398,7 @@ final class CorrelationJournal {
     }
     final body = BytesBuilder(copy: false);
     for (final field in [
+      if (predecessor != null) ...['@ENR003', predecessor],
       c.profileId,
       c.controlOrigin,
       c.requestId,

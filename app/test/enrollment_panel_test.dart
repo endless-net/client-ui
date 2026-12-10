@@ -266,6 +266,13 @@ void main() {
         await tester.pump();
         expect(find.text(state.value), findsOneWidget);
         expect(
+          find.text('Начать новую попытку входа'),
+          state.key == api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED
+              ? findsOneWidget
+              : findsNothing,
+        );
+
+        expect(
           find.text('Обратитесь к администратору доступа.'),
           findsOneWidget,
         );
@@ -293,6 +300,7 @@ void main() {
       await c.refresh();
       await tester.pump();
       expect(find.text('Исход регистрации пока неизвестен'), findsOneWidget);
+      expect(find.text('Начать новую попытку входа'), findsNothing);
       expect(find.text('Открыть вход в браузере'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },

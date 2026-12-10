@@ -79,4 +79,8 @@ abstract interface class CorrelationStore {
   Future<EnrollmentCorrelation?> read(String profileId, String controlOrigin);
   // Future завершается только после durable save. Ошибка запрещает Enroll.
   Future<void> save(EnrollmentCorrelation correlation);
+  Future<void> replace(
+    EnrollmentCorrelation previous,
+    EnrollmentCorrelation next,
+  );
 }

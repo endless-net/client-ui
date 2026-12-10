@@ -23,6 +23,7 @@ class EnrollmentPanel extends StatefulWidget {
     this.simple = false,
     this.hostname = "",
     this.onStart,
+    this.onRestart,
   });
 
   final EnrollmentController controller;
@@ -35,6 +36,7 @@ class EnrollmentPanel extends StatefulWidget {
   final bool simple;
   final String hostname;
   final Future<void> Function(String, api.EnrollmentMode)? onStart;
+  final Future<void> Function()? onRestart;
 
   @override
   State<EnrollmentPanel> createState() => _EnrollmentPanelState();
@@ -373,6 +375,11 @@ class _EnrollmentPanelState extends State<EnrollmentPanel> {
                   child: const Text('Следующая страница'),
                 ),
             ],
+            if (c.canRestart)
+              FilledButton(
+                onPressed: widget.onRestart ?? c.restart,
+                child: const Text('Начать новую попытку входа'),
+              ),
             if (!c.registeredConfirmed && c.correlation != null)
               OutlinedButton(
                 onPressed: c.busy ? null : c.refresh,

@@ -130,6 +130,31 @@ final class EnrollmentController extends ChangeNotifier {
       enrollmentRestriction?.availability ==
           api.Availability.AVAILABILITY_AVAILABLE;
 
+  bool get canRestart =>
+      !_disposed &&
+      !_busy &&
+      !_rejected &&
+      _link == EnrollmentLinkState.available &&
+      _correlation != null &&
+      _attempt?.phase == api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED &&
+      _attempt?.certainty ==
+          api.EnrollmentCertainty.ENROLLMENT_CERTAINTY_KNOWN &&
+      _attempt!.accountId.isEmpty &&
+      _attempt!.networkId.isEmpty &&
+      _attempt!.nodeId.isEmpty &&
+      _status?.nodeId.isEmpty == true &&
+      !registeredConfirmed &&
+      enrollmentRestriction?.availability ==
+          api.Availability.AVAILABILITY_AVAILABLE;
+
+  Future<void> restart() async {
+    if (!canRestart) return;
+    final previous = _correlation!;
+    await refresh();
+    if (!canRestart || _correlation?.requestId != previous.requestId) return;
+    await start(previous.hostname, previous.mode, restartExpired: true);
+  }
+
   bool get registeredConfirmed {
     final a = _attempt;
     final s = _status;
@@ -346,12 +371,14 @@ final class EnrollmentController extends ChangeNotifier {
     String hostname,
     api.EnrollmentMode mode, {
     Future<void> Function(api.Profile)? onProfileCreated,
+    bool restartExpired = false,
   }) async {
-    if (!canEnroll ||
+    if (!(restartExpired ? canRestart : canEnroll) ||
         hostname.trim().isEmpty ||
         mode == api.EnrollmentMode.ENROLLMENT_MODE_UNSPECIFIED) {
       return;
     }
+    final previous = restartExpired ? _correlation : null;
     final epoch = _epoch;
     _busy = true;
     _reason = '';
@@ -400,10 +427,16 @@ final class EnrollmentController extends ChangeNotifier {
         mode: mode,
       );
       if (!_validUuid(record.requestId)) throw StateError('request UUID');
-      await _store.save(record);
+      if (previous != null) {
+        await _store.replace(previous, record);
+      } else {
+        await _store.save(record);
+      }
       if (!_current(epoch)) return;
       saved = true;
       _correlation = record;
+      _attempt = null;
+      _clearTargets();
       final meta = _metadata!;
       final result = await _call(
         _client.enroll(

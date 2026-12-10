@@ -226,6 +226,12 @@ final class UiSession {
     );
   }
 
+  Future<void> restartEnrollment() async {
+    if (closed || !enrollment.canRestart) return;
+    _connectAfterEnrollment = true;
+    await enrollment.restart();
+  }
+
   Future<void> _syncConnectivity() async {
     await connectivity.refresh();
     if (closed || !_connectAfterEnrollment || !enrollment.registeredConfirmed) {

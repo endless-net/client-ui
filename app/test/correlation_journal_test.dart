@@ -1,4 +1,5 @@
 import 'package:endlessnet_client_ui/mcp/protocol.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -63,6 +64,126 @@ Matcher problem(CorrelationStoreProblem value) => throwsA(
 );
 
 void main() {
+  test('explicit expired login retry durably replaces correlation and reopens new UUID', () async {
+    final io = MemoryIO();
+    final store = JournalCorrelationStore(io, maxBytes: 8192);
+    final client = fixture.FakeClient();
+    var ids = 0;
+    const nextId = '00000000-0000-4000-8000-000000000002';
+    final c = EnrollmentController(
+      client: client,
+      store: store,
+      expectedContractSha256: 'a' * 64,
+      now: () => fixture.now,
+      callTimeout: const Duration(seconds: 1),
+      recoveryPollInterval: const Duration(seconds: 1),
+      automaticPolling: false,
+      requestId: () => ids++ == 0 ? fixture.requestId : nextId,
+    );
+    addTearDown(c.dispose);
+    await c.bind(fixture.profile());
+    await c.start('host', api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION);
+    client.value = fixture.makeAttempt(
+      phase: api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED,
+    );
+    await c.refresh();
+    expect(c.canRestart, isTrue);
+    expect(client.enrolls, 1);
+    client.enrollResult = (request) {
+      expect(
+        CorrelationJournal.decode(
+          io.bytes,
+        )[('profile-A', 'https://control.example')]!.requestId,
+        nextId,
+      );
+      return fixture.makeAttempt()
+        ..requestId = request.requestId
+        ..attemptId = 'attempt-B';
+    };
+    await c.restart();
+    expect(client.enrolls, 2);
+    expect(c.currentAttempt?.requestId, nextId);
+    expect(c.canRestart, isFalse);
+    final reopened = JournalCorrelationStore(
+      MemoryIO()..bytes = io.bytes,
+      maxBytes: 8192,
+    );
+    expect(
+      (await reopened.read('profile-A', 'https://control.example'))?.requestId,
+      nextId,
+    );
+    await reopened.close();
+    await store.close();
+  });
+
+  test('replacement flush failure prevents a new Enroll and retains recoverable new UUID', () async {
+    final io = MemoryIO();
+    final store = JournalCorrelationStore(io, maxBytes: 8192);
+    final client = fixture.FakeClient();
+    var ids = 0;
+    const nextId = '00000000-0000-4000-8000-000000000002';
+    final c = EnrollmentController(
+      client: client,
+      store: store,
+      expectedContractSha256: 'a' * 64,
+      now: () => fixture.now,
+      callTimeout: const Duration(seconds: 1),
+      recoveryPollInterval: const Duration(seconds: 1),
+      automaticPolling: false,
+      requestId: () => ids++ == 0 ? fixture.requestId : nextId,
+    );
+    addTearDown(c.dispose);
+    await c.bind(fixture.profile());
+    await c.start('host', api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION);
+    client.value = fixture.makeAttempt(
+      phase: api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED,
+    );
+    await c.refresh();
+    io.failFlush = true;
+    await c.restart();
+    expect(client.enrolls, 1);
+    expect(c.reasonKey, 'ui.correlation_save_failed');
+    expect(
+      CorrelationJournal.decode(
+        io.bytes,
+      )[('profile-A', 'https://control.example')]!.requestId,
+      nextId,
+    );
+    await store.close();
+  });
+
+  test(
+    'expired but uncertain or target-bound login never permits a new UUID',
+    () async {
+      final client = fixture.FakeClient();
+      final c = fixture.controller(client, fixture.MemoryCorrelation());
+      addTearDown(c.dispose);
+      await c.bind(fixture.profile());
+      await c.start('host', api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION);
+      client.value =
+          fixture.makeAttempt(
+              phase: api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED,
+            )
+            ..certainty = api.EnrollmentCertainty.ENROLLMENT_CERTAINTY_UNCERTAIN
+            ..recoveryDeadline = fixture.makeAttempt().createdAt.deepCopy();
+      client.value.recoveryDeadline.seconds += 120;
+      await c.refresh();
+      expect(c.canRestart, isFalse);
+      await c.restart();
+      expect(client.enrolls, 1);
+      client.value =
+          fixture.makeAttempt(
+              phase: api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED,
+            )
+            ..accountId = 'account'
+            ..networkId = 'network';
+      await c.refresh();
+      expect(c.canRestart, isFalse);
+      await c.restart();
+      expect(client.enrolls, 1);
+    },
+  );
+
   testWidgets(
     'failed flush of an earlier recovery boundary halts polling and reopen keeps the shorter frame',
     (tester) async {
@@ -168,10 +289,12 @@ void main() {
     expect(client.enrolls, 0);
     expect(c.reasonKey, 'ui.correlation_save_failed');
     final events = journal.snapshot();
-    expect(events.map((e) => e['state']), contains(equals({
-      'operation': 'correlation.flush',
-      'reason': 'invalidState',
-    })));
+    expect(
+      events.map((e) => e['state']),
+      contains(
+        equals({'operation': 'correlation.flush', 'reason': 'invalidState'}),
+      ),
+    );
     expect(events.toString(), isNot(contains('raw-flush-diagnostic')));
     await store.close();
     io.failFlush = false;
