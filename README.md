@@ -298,7 +298,7 @@ Functional и component design tests библиотеки запускаются
 Идентификатор установки и SID пользователя определяются на целевой Windows.
 Служба выбирает IPv4 при запуске.
 
-Для ручной сборки того же пакета (WiX 7, CMake, Visual Studio C++, Go 1.27.4 и Flutter):
+Для ручной сборки того же пакета (WiX 7, CMake, Visual Studio C++, Go 1.27.5 и Flutter):
 
 ```powershell
 ./scripts/build-windows-installer.ps1 -UIBundle <flutter-release-bundle> -ClientBundle <client-runtime-bundle> -Version 0.5.0 -OutputDir <output>

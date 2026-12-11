@@ -78,7 +78,7 @@ Integration/E2E и транспортные suites в базовый конту�
 
 Native build выполнять на соответствующей ОС по [README](README.md): только
 Windows amd64, Linux amd64, macOS amd64/arm64, без web/mobile. Production codesigning
-и notarization этим validation build не подтверждаются. Go 1.27.4 используется для CI и подготовки MSI. Flutter-приложение собирается своим SDK. Для документации проверить ссылки и `git diff --check`.
+и notarization этим validation build не подтверждаются. Go 1.27.5 используется для CI и подготовки MSI. Flutter-приложение собирается своим SDK. Для документации проверить ссылки и `git diff --check`.
 
 Новая v0-линейка не поддерживает обратную совместимость даже между patch:
 hard cutover без shims/fallback/dual APIs. Runtime/API имеют независимые exact
