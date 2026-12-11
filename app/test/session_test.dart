@@ -25,7 +25,8 @@ import 'package:file_selector_windows/src/messages.g.dart'
     show FileDialogResult, FileSelectorApi;
 import 'package:grpc/grpc.dart' as grpc;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show BasicMessageChannel;
+import 'package:flutter/services.dart'
+    show BasicMessageChannel, MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart';
 
@@ -1080,6 +1081,57 @@ void main() {
           await tester.binding.handleRequestAppExit(),
           AppExitResponse.exit,
         );
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    skip: !Platform.isWindows,
+  );
+
+  testWidgets(
+    'Windows session end confirms the exit in the recovery journal before replying',
+    (tester) async {
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('endlessnet-session-end-'),
+      ))!;
+      addTearDown(() => directory.delete(recursive: true));
+      final path = File(
+        '${directory.path}${Platform.pathSeparator}recovery.bin',
+      );
+      Future<(File, void Function())> acquire() async => (path, () {});
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MainApp(
+            dashboardStore: const BoardStore(null),
+            platform: TestPlatform()..failConfig = true,
+            openRecoveryLog: acquire,
+          ),
+        );
+        final journal = UiDiagnostics.active!.recovery;
+        await journal.open(acquire);
+
+        const channel = MethodChannel('endlessnet/window_lifecycle');
+        final reply = await tester.binding.defaultBinaryMessenger
+            .handlePlatformMessage(
+              channel.name,
+              channel.codec.encodeMethodCall(const MethodCall('endSession')),
+              null,
+            );
+        expect(channel.codec.decodeEnvelope(reply!), isNull);
+
+        final reopened = RecoveryLog();
+        try {
+          await reopened.open(acquire);
+          final saved = await reopened.forReport(DateTime.now().toUtc());
+          expect(
+            saved.records.map((r) => r.event),
+            contains(RecoveryEvent.uiStarted),
+          );
+          expect(saved.records.last.event, RecoveryEvent.uiStopped);
+          expect(reopened.startUiSession(), isFalse);
+        } finally {
+          await reopened.close();
+        }
       });
       await tester.pumpWidget(const SizedBox.shrink());
     },

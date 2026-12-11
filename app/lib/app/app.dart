@@ -54,6 +54,7 @@ class MainApp extends StatefulWidget {
 }
 
 class _MainAppState extends State<MainApp> {
+  static const _windowsLifecycle = MethodChannel('endlessnet/window_lifecycle');
   late final AppLifecycleListener _lifecycle;
   UiSession? _session;
   Future<void>? _opening;
@@ -89,6 +90,10 @@ class _MainAppState extends State<MainApp> {
     super.initState();
     UiDiagnostics.active = _diagnostics;
     if (Platform.isWindows) {
+      _windowsLifecycle.setMethodCallHandler((call) async {
+        if (call.method != 'endSession') throw MissingPluginException();
+        await _requestExit();
+      });
       if (_reportSender case final sender?) {
         _reportQueue = _openReportQueue(sender);
       }
@@ -312,6 +317,7 @@ class _MainAppState extends State<MainApp> {
     _closing = true;
     _retryTimer?.cancel();
     _lifecycle.dispose();
+    if (Platform.isWindows) _windowsLifecycle.setMethodCallHandler(null);
     _mcp?.dispose();
     _updates?.dispose();
     unawaited(_diagnostics.recovery.close());

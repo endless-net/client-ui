@@ -2,6 +2,9 @@
 
 #include <windowsx.h>
 
+#include <flutter/method_channel.h>
+#include <flutter/method_result_functions.h>
+#include <flutter/standard_method_codec.h>
 
 #include <optional>
 
@@ -17,6 +20,8 @@ constexpr UINT kTrayIconId = 1;
 constexpr UINT kOpen = 1;
 constexpr UINT kExit = 2;
 constexpr UINT_PTR kUpdateLifecycleTimer = 0x454e;
+// Leave time for Windows to finish ending the session.
+constexpr DWORD kEndSessionBudgetMs = 2000;
 
 }  // namespace
 
@@ -135,10 +140,59 @@ void FlutterWindow::ShowTrayMenu(HWND window, POINT position) {
   }
 }
 
+void FlutterWindow::EndWindowsSession() {
+  if (ending_session_ || !flutter_controller_) return;
+  ending_session_ = true;
+
+  // The result may arrive after the Windows shutdown budget has expired.
+  const auto completed = std::make_shared<bool>(false);
+  using Value = flutter::EncodableValue;
+  flutter::MethodChannel<Value> channel(
+      flutter_controller_->engine()->messenger(), "endlessnet/window_lifecycle",
+      &flutter::StandardMethodCodec::GetInstance());
+  const auto deadline = GetTickCount64() + kEndSessionBudgetMs;
+  channel.InvokeMethod("endSession", nullptr,
+      std::make_unique<flutter::MethodResultFunctions<Value>>(
+          [completed](const Value*) { *completed = true; },
+          [completed](const std::string&, const std::string&, const Value*) {
+            *completed = true;
+          },
+          [completed]() { *completed = true; }));
+
+  // Flutter uses this thread's message queue to run Dart and deliver its reply.
+  while (!*completed) {
+    const auto now = GetTickCount64();
+    if (now >= deadline) break;
+    MSG msg;
+    if (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.message == WM_QUIT) {
+        PostQuitMessage(static_cast<int>(msg.wParam));
+        break;
+      }
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    } else if (MsgWaitForMultipleObjectsEx(
+                   0, nullptr, static_cast<DWORD>(deadline - now), QS_ALLINPUT,
+                   MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0) {
+      break;
+    }
+  }
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_QUERYENDSESSION) return TRUE;
+  if (message == WM_ENDSESSION) {
+    if (wparam) EndWindowsSession();
+    return 0;
+  }
+  if (ending_session_ &&
+      (message == WM_SYSCOMMAND || message == kTrayMessage ||
+       (message == WM_TIMER && wparam == kUpdateLifecycleTimer))) {
+    return 0;
+  }
   if (message == WM_TIMER && wparam == kUpdateLifecycleTimer) {
     if (update_lifecycle::StopRequested()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
     return 0;

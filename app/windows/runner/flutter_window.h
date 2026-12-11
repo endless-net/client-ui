@@ -27,6 +27,7 @@ class FlutterWindow : public Win32Window {
   bool EnsureTrayIcon(HWND window);
   void ShowTrayMenu(HWND window, POINT position);
   void RestoreFromTray(HWND window);
+  void EndWindowsSession();
 
   // The project to run.
   flutter::DartProject project_;
@@ -35,6 +36,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   NOTIFYICONDATAW tray_icon_{};
   UINT taskbar_created_message_ = 0;
+  bool ending_session_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
