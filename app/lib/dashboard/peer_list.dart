@@ -12,6 +12,7 @@ import '../client/connectivity_client.dart';
 import '../client/file_transfer_client.dart';
 import '../client/remote_access_client.dart';
 import '../remote_access/remote_page.dart';
+import '../connectivity/crypto_suite.dart';
 import '../connectivity/direct_search_label.dart';
 import '../connectivity/direct_attempt_details.dart';
 
@@ -28,12 +29,14 @@ class NetworkPeerList extends StatefulWidget {
     this.remoteProtocols = const {},
     this.table = false,
     this.mobile = false,
+    this.fresh = true,
     this.probePing = probeOverlayPing,
   });
 
   final Future<String?> Function(String) probePing;
   final bool table;
   final bool mobile;
+  final bool fresh;
   final PeerClient client;
   final Duration timeout;
   final api.Status status;
@@ -317,9 +320,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   @override
   Widget build(BuildContext context) {
     final transports = {
-      if (widget.table || widget.mobile)
-        for (final transport in widget.status.peerTransports)
-          transport.peerId: transport,
+      for (final transport in widget.status.peerTransports)
+        transport.peerId: transport,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -416,9 +418,15 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 leading: const Icon(Icons.devices_outlined),
                 title: Text(deviceName(peer)),
                 trailing: _remoteActions(peer),
-                subtitle: peer.overlayAddresses.isEmpty
-                    ? null
-                    : Text(peer.overlayAddresses.join(', ')),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (peer.overlayAddresses.isNotEmpty)
+                      Text(peer.overlayAddresses.join(', ')),
+                    if (transports[peer.id] case final observation?)
+                      Text(cryptoSuiteLabel(observation, fresh: widget.fresh)),
+                  ],
+                ),
               ),
             ),
         if (_loading && !_hasCurrentPeerList)
@@ -468,6 +476,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         children: [
           if (observation != null) ?directSearchLabel(observation),
           Text('Протокол  ${_protocol(observation, path)}'),
+          if (observation != null)
+            Text(cryptoSuiteLabel(observation, fresh: widget.fresh)),
           Text('Задержка  ${_ping(selected)}'),
           Text('Потери  ${_packetLoss(selected)}'),
           if (selected != null && selected.endpoint.isNotEmpty)
@@ -584,6 +594,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                   selected.endpoint.isNotEmpty)
                 SelectableText('К ${selected.endpoint}'),
               ?searchLabel,
+              if (expanded && observation != null)
+                Text(cryptoSuiteLabel(observation, fresh: widget.fresh)),
               if (expanded)
                 DirectAttemptDetails(
                   attempt:

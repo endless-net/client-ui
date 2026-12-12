@@ -5,6 +5,7 @@ import 'package:endlessnet_ui/endlessnet_ui.dart';
 import '../client/connectivity_client.dart';
 import '../dashboard/peer_list.dart';
 import 'controller.dart';
+import 'crypto_suite.dart';
 import 'direct_search_label.dart';
 
 class ConnectivityPanel extends StatelessWidget {
@@ -382,6 +383,7 @@ class ConnectivityPanel extends StatelessWidget {
           Text(
             'Профиль транспорта: ${label(peer.transportProfileId)}; ревизия: ${peer.transportProfileRevision.toStringUnsigned()}',
           ),
+          Text(cryptoSuiteLabel(peer, fresh: fresh)),
           ?searchLabel,
         ],
       ],
@@ -511,6 +513,7 @@ class ConnectivityPanel extends StatelessWidget {
                     status: s,
                     remoteProtocols: c.remoteProtocols,
                     table: true,
+                    fresh: c.fresh,
                   )
                 else
                   const Text('Актуальный список устройств недоступен.'),

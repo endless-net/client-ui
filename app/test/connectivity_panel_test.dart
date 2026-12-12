@@ -864,6 +864,8 @@ void main() {
           engine: 'amneziawg',
           protocolVersion: '3.1',
           transportProfileId: 'profile-7',
+          establishedCryptoSuite:
+              'noise-ikhfs-psk2-x25519-mlkem768-chachapoly-blake2s',
           searchState: entry.key,
           reasonKey: 'synthetic-private-diagnostic',
         ),
@@ -884,6 +886,7 @@ void main() {
       expect(find.text('Туннель готов'), findsOneWidget);
       expect(find.text('Путь: Relay'), findsOneWidget);
       expect(find.text(entry.value), findsOneWidget);
+      expect(find.textContaining('X25519 + ML-KEM-768'), findsOneWidget);
       expect(
         find.textContaining('Транспорт: AmneziaWG; версия: 3.1'),
         findsOneWidget,
@@ -899,6 +902,7 @@ void main() {
       );
       expect(find.text(entry.value), findsNothing);
       expect(find.text('Состояние поиска Direct устарело'), findsOneWidget);
+      expect(find.textContaining('X25519 + ML-KEM-768'), findsNothing);
       client.readFailure = null;
       client.value.peerTransports.single.selectedPath =
           api.PathKind.PATH_KIND_DIRECT;
