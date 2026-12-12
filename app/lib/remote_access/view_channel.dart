@@ -73,7 +73,36 @@ final class ViewChannel {
   final _pending = Queue<api.OpenRemoteAccessStreamRequest>();
   int _pendingBytes = 0;
   bool _flushScheduled = false;
-  final _input = StreamController<Uint8List>(sync: true);
+  bool get _assistance =>
+      initial.target.protocol ==
+          api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW ||
+      initial.target.protocol ==
+          api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL;
+  // The RPC multiplexes stop notifications and bytes. Never pause it for
+  // a stalled renderer. Only the single-use pixel queue may wait for demand.
+  final _pixels = Queue<Uint8List>();
+  int _pixelBytes = 0;
+  late final _input = StreamController<Uint8List>(
+    sync: true,
+    onListen: _resumePixels,
+    onResume: _resumePixels,
+  );
+
+  void _resumePixels() {
+    if (_assistance && _pixels.isNotEmpty) scheduleMicrotask(_drainPixels);
+  }
+
+  void _drainPixels() {
+    while (!_closed &&
+        _input.hasListener &&
+        !_input.isPaused &&
+        _pixels.isNotEmpty) {
+      final chunk = _pixels.removeFirst();
+      _pixelBytes -= chunk.length;
+      _input.add(chunk);
+    }
+  }
+
   StreamSubscription<api.OpenRemoteAccessStreamResponse>? _subscription;
   Timer? _timer;
   Uint8List? _probe;
@@ -159,14 +188,24 @@ final class ViewChannel {
       case api.OpenRemoteAccessStreamResponse_Frame.data:
         if (_loginFailed) return;
         if (!_ready ||
-            !_input.hasListener ||
-            _input.isPaused ||
+            (!_assistance && (!_input.hasListener || _input.isPaused)) ||
             frame.data.isEmpty ||
             frame.data.length > 65536) {
           close();
           return;
         }
-        _input.add(Uint8List.fromList(frame.data));
+        if (!_assistance) {
+          _input.add(Uint8List.fromList(frame.data));
+          return;
+        }
+        if (_pixels.length >= 256 ||
+            _pixelBytes + frame.data.length > 1024 * 1024) {
+          close();
+          return;
+        }
+        _pixels.addLast(Uint8List.fromList(frame.data));
+        _pixelBytes += frame.data.length;
+        _drainPixels();
       case api.OpenRemoteAccessStreamResponse_Frame.state:
         final s = frame.state;
         if (s.attemptId != view.attemptId ||
@@ -176,7 +215,26 @@ final class ViewChannel {
           close();
           return;
         }
-        if (s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE &&
+        final terminal =
+            s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_CLOSING ||
+            s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_STOPPED ||
+            s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_DENIED;
+        if (_assistance) {
+          final active =
+              s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE;
+          final waiting =
+              !_ready &&
+              s.phase ==
+                  api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_CONSENT;
+          if (!(waiting || active || terminal) ||
+              !s.hasAccessUntil() ||
+              s.accessUntil != initial.accessUntil) {
+            close();
+            return;
+          }
+          _ready = active;
+        } else if (s.phase ==
+                api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE &&
             (_loginResult !=
                     api
                         .RemoteAccessLoginResult
@@ -189,11 +247,7 @@ final class ViewChannel {
           _ready = true;
         }
         onState(s);
-        if (s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_CLOSING ||
-            s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_STOPPED ||
-            s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_DENIED) {
-          close();
-        }
+        if (terminal) close();
       case api.OpenRemoteAccessStreamResponse_Frame.notSet:
         close();
     }
@@ -232,6 +286,11 @@ final class ViewChannel {
     _closed = true;
     _timer?.cancel();
     _probe = null;
+    for (final chunk in _pixels) {
+      chunk.fillRange(0, chunk.length, 0);
+    }
+    _pixels.clear();
+    _pixelBytes = 0;
     _pending.clear();
     _pendingBytes = 0;
   }

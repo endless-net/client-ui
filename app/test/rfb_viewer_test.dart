@@ -5,6 +5,95 @@ import 'package:endlessnet_client_ui/remote_access/rfb_viewer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'incremental Raw preserves other pixels and skips empty updates',
+    () async {
+      final wire = Uint8List.fromList([
+        ...'RFB 003.008\n'.codeUnits,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        ...List.filled(20, 0),
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        3,
+        0,
+        4,
+        5,
+        6,
+        0,
+        7,
+        8,
+        9,
+        0,
+        10,
+        11,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        99,
+        88,
+        77,
+        0,
+      ]);
+      final sent = <Uint8List>[];
+      final viewer = RfbViewer(Stream.value(wire), sent.add, control: false);
+      var shown = 0;
+      await viewer.run((w, h, p) async {
+        shown++;
+        expect(p.take(12), [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255]);
+        if (shown == 2) {
+          expect(p.skip(12), [99, 88, 77, 255]);
+          await viewer.close();
+        }
+      });
+      expect(shown, 2);
+      expect(sent.where((m) => m.first == 3).map((m) => m[1]), [0, 1, 1]);
+    },
+  );
+
   test('revocation cancels a pending read and close completes', () async {
     final inbound = StreamController<Uint8List>();
     final viewer = RfbViewer(

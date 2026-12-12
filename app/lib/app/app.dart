@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
 
 import '../client/call_failure.dart';
+import '../client/remote_access_client.dart';
+import '../remote_access/assistance_host.dart';
 import '../client/correlation_journal.dart';
 import '../client/windows_pipe_config.dart';
 import '../dashboard/board.dart';
@@ -857,6 +859,27 @@ class _MainAppState extends State<MainApp> {
         color: Theme.of(context).scaffoldBackgroundColor,
         child: Column(
           children: [
+            if (Platform.isWindows &&
+                !_closing &&
+                !_reconnecting &&
+                session != null &&
+                session.remoteClient?.remoteAccess is PipeRemoteAccess)
+              ListenableBuilder(
+                listenable: session.connectivity,
+                builder: (context, _) {
+                  final status = session.connectivity.snapshot;
+                  if (status == null ||
+                      status.activeProfileId.isEmpty ||
+                      status.connectionPhase !=
+                          api.ConnectionPhase.CONNECTION_PHASE_CONNECTED) {
+                    return const SizedBox.shrink();
+                  }
+                  return AssistanceHost(
+                    rpc: session.remoteClient!.remoteAccess as PipeRemoteAccess,
+                    profile: status.activeProfileId,
+                  );
+                },
+              ),
             Expanded(child: navigator!),
             Align(
               alignment: Alignment.bottomRight,

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/client/remote_access_client.dart';
+import 'package:endlessnet_client_ui/client/contract_identity.dart';
 import 'package:endlessnet_client_ui/remote_access/host_trust.dart';
 import 'package:endlessnet_client_ui/remote_access/rdp_desktop.dart';
 import 'package:endlessnet_client_ui/remote_access/rdp_engine.dart';
@@ -108,6 +109,122 @@ class _ClosingFrames extends _Frames {
 }
 
 void main() {
+  for (final reason in ['revoked', 'lost', 'overflow', 'rollback', 'resume']) {
+    test('paused assistance renderer: $reason', () async {
+      final rpc = _Frames();
+      final view = newRemoteView('profile');
+      final initial = api.RemoteAccessSnapshot(
+        attemptId: view.attemptId,
+        sessionId: 'session',
+        targetServerName: 'desktop',
+        target: api.RemoteAccessTarget(
+          protocol: api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL,
+        ),
+      );
+      initial.ensureAccessUntil().seconds =
+          initial.accessUntil.seconds + 2000000000;
+      var closes = 0;
+      final channel = ViewChannel(rpc, view, initial, (_) {}, () => closes++)
+        ..open();
+      final seen = <int>[];
+      final sub = channel.input.listen(seen.addAll);
+      void publish(api.RemoteAccessPhase phase) {
+        rpc.replies.add(
+          api.OpenRemoteAccessStreamResponse(
+            state: api.RemoteAccessSnapshot.fromBuffer(initial.writeToBuffer())
+              ..phase = phase,
+          ),
+        );
+      }
+
+      publish(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE);
+      await Future<void>.delayed(Duration.zero);
+      sub.pause();
+      for (var i = 0; i < 3; i++) {
+        rpc.replies.add(api.OpenRemoteAccessStreamResponse(data: [i]));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, isEmpty);
+      expect(channel.closed, isFalse);
+      switch (reason) {
+        case 'revoked':
+          publish(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_STOPPED);
+        case 'lost':
+          unawaited(rpc.replies.close());
+        case 'overflow':
+          for (var i = 0; i < 17; i++) {
+            rpc.replies.add(
+              api.OpenRemoteAccessStreamResponse(data: Uint8List(65536)),
+            );
+          }
+        case 'rollback':
+          publish(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_CONSENT);
+        case 'resume':
+          sub.resume();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(channel.closed, reason != 'resume');
+      if (reason != 'resume') sub.resume();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, reason == 'resume' ? [0, 1, 2] : <int>[]);
+      channel.close();
+      expect(closes, 1);
+      await sub.cancel();
+      await rpc.outgoing.cancel();
+      await rpc.replies.close();
+    });
+  }
+
+  test(
+    'assistance waits for consent and preserves early RFB bytes until attach',
+    () async {
+      final rpc = _Frames();
+      final view = newRemoteView('profile');
+      final initial = api.RemoteAccessSnapshot(
+        attemptId: view.attemptId,
+        sessionId: 'session',
+        targetServerName: 'desktop',
+        target: api.RemoteAccessTarget(
+          protocol: api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW,
+        ),
+      );
+      initial.ensureAccessUntil().seconds =
+          initial.accessUntil.seconds + 1800000000;
+      final states = <api.RemoteAccessPhase>[];
+      final channel = ViewChannel(
+        rpc,
+        view,
+        initial,
+        (s) => states.add(s.phase),
+        () {},
+      )..open();
+      for (final phase in [
+        api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_CONSENT,
+        api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE,
+      ]) {
+        rpc.replies.add(
+          api.OpenRemoteAccessStreamResponse(
+            state: api.RemoteAccessSnapshot.fromBuffer(initial.writeToBuffer())
+              ..phase = phase,
+          ),
+        );
+      }
+      rpc.replies.add(
+        api.OpenRemoteAccessStreamResponse(data: 'RFB'.codeUnits),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(states.last, api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE);
+      expect(
+        await channel.input.first.timeout(const Duration(seconds: 1)),
+        'RFB'.codeUnits,
+      );
+      expect(rpc.received.any((m) => m.hasLoginResult()), isFalse);
+      channel.close();
+      await rpc.outgoing.cancel();
+      await rpc.replies.close();
+    },
+  );
+
   test('only the personal factor precondition prompts for enrollment', () {
     const reason = 'client.remote.confirmation_required';
     expect(
@@ -191,6 +308,12 @@ void main() {
     );
     expect(availableRemoteProtocols(runtime), {
       api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+    });
+    runtime.capabilities.clear();
+    runtime.contractSha256 = clientContractSha256;
+    expect(availableRemoteProtocols(runtime), {
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW,
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL,
     });
     runtime.build.platform = api.Platform.PLATFORM_LINUX;
     expect(availableRemoteProtocols(runtime), isEmpty);

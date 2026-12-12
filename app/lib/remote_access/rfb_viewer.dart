@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 /// RFB 3.8 inside an authenticated, consented stream. This client requests
-/// exactly one full Raw rectangle at a time and waits for presentation.
+/// a full Raw frame followed by incremental updates and waits for presentation.
 final class RfbViewer {
   RfbViewer(Stream<Uint8List> input, this._send, {required this.control})
     : _input = StreamIterator(input);
@@ -102,25 +102,48 @@ final class RfbViewer {
         0,
       ]);
       _write([2, 0, 0, 1, 0, 0, 0, 0]);
+      final pixels = Uint8List(_width * _height * 4);
       while (!_closed) {
         final request = ByteData(10)
           ..setUint8(0, 3)
+          ..setUint8(1, _ready ? 1 : 0)
           ..setUint16(6, _width)
           ..setUint16(8, _height);
         _write(request.buffer.asUint8List());
-        final frame = ByteData.sublistView(await _read(16));
-        if (frame.getUint8(0) != 0 ||
-            frame.getUint16(2) != 1 ||
-            frame.getUint32(4) != 0 ||
-            frame.getUint16(8) != _width ||
-            frame.getUint16(10) != _height ||
-            frame.getUint32(12) != 0) {
-          throw const FormatException('Unsupported RFB rectangle');
+        final update = ByteData.sublistView(await _read(4));
+        final count = update.getUint16(2);
+        if (update.getUint8(0) != 0 || count > 256 || (!_ready && count != 1)) {
+          throw const FormatException('Invalid RFB update');
         }
-        final pixels = await _read(_width * _height * 4);
-        if (_closed) return;
-        for (var i = 3; i < pixels.length; i += 4) {
-          pixels[i] = 255;
+        if (count == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 33));
+          continue;
+        }
+        var remaining = pixels.length;
+        for (var n = 0; n < count; n++) {
+          final rect = ByteData.sublistView(await _read(12));
+          final x = rect.getUint16(0), y = rect.getUint16(2);
+          final w = rect.getUint16(4), h = rect.getUint16(6);
+          final size = w * h * 4;
+          if (rect.getUint32(8) != 0 ||
+              w == 0 ||
+              h == 0 ||
+              x + w > _width ||
+              y + h > _height ||
+              size > remaining ||
+              (!_ready && size != pixels.length)) {
+            throw const FormatException('Unsupported RFB rectangle');
+          }
+          remaining -= size;
+          final patch = await _read(size);
+          if (_closed) return;
+          for (var i = 3; i < size; i += 4) {
+            patch[i] = 255;
+          }
+          for (var j = 0; j < h; j++) {
+            final offset = ((y + j) * _width + x) * 4;
+            pixels.setRange(offset, offset + w * 4, patch, j * w * 4);
+          }
         }
         _ready = true;
         await present(_width, _height, pixels);

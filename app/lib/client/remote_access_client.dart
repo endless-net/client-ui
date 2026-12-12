@@ -1,6 +1,8 @@
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:grpc/grpc.dart' as grpc;
 
+import 'contract_identity.dart';
+
 bool remoteEnrollmentRequired(Object failure) =>
     failure is grpc.GrpcError &&
     failure.code == grpc.StatusCode.failedPrecondition &&
@@ -30,6 +32,12 @@ Set<api.RemoteAccessProtocol> availableRemoteProtocols(
             api.Availability.AVAILABILITY_AVAILABLE) {
       result.add(entry.value);
     }
+  }
+  if (runtime.contractSha256 == clientContractSha256) {
+    result.addAll({
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW,
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL,
+    });
   }
   return result;
 }
@@ -71,6 +79,9 @@ abstract interface class RemoteAccessRequests {
 
 final class PipeRemoteAccess implements RemoteAccessRequests {
   PipeRemoteAccess(this._client);
+  Stream<api.WatchRemoteAssistanceResponse> watchAssistance(
+    Stream<api.WatchRemoteAssistanceRequest> frames,
+  ) => _client.watchRemoteAssistance(frames);
   final api.ClientServiceClient _client;
   grpc.CallOptions _options(Duration timeout) =>
       grpc.CallOptions(timeout: timeout);

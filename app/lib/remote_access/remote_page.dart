@@ -14,11 +14,29 @@ import 'rdp_desktop.dart';
 import 'rdp_engine.dart';
 import 'ssh_terminal.dart';
 import 'view_channel.dart';
+import 'rfb_viewer.dart';
+import 'rfb_surface.dart';
 
-String protocolName(api.RemoteAccessTarget t) =>
-    t.protocol == api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH
-    ? 'SSH'
-    : 'RDP';
+String protocolName(api.RemoteAccessTarget t) => switch (t.protocol) {
+  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH => 'SSH',
+  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP => 'RDP',
+  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW =>
+    'Удалённая помощь · просмотр',
+  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL =>
+    'Удалённая помощь · управление',
+  _ => throw StateError('Unknown protocol'),
+};
+
+bool _assistance(api.RemoteAccessTarget t) =>
+    t.protocol == api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW ||
+    t.protocol == api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL;
+bool _validEndpoint(api.RemoteAccessTarget t) => _assistance(t)
+    ? t.port == 0
+    : (t.protocol == api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH ||
+              t.protocol ==
+                  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP) &&
+          t.port > 0 &&
+          t.port <= 65535;
 
 /// Rights are fetched for the selected peer when opening its card. A later
 /// Prepare checks them again, including when the operator kept the menu open.
@@ -56,12 +74,7 @@ class RemoteMachineActions extends StatelessWidget {
             t.accountId != status.accountId ||
             t.networkId.isEmpty ||
             t.networkId != status.network.id ||
-            t.port <= 0 ||
-            t.port > 65535 ||
-            (t.protocol !=
-                    api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH &&
-                t.protocol !=
-                    api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP)) {
+            !_validEndpoint(t)) {
           throw StateError('invalid remote option');
         }
         if (protocols.contains(t.protocol)) targets.add(t);
@@ -103,8 +116,16 @@ class RemoteMachineActions extends StatelessWidget {
                   children: [
                     for (final t in items)
                       ListTile(
-                        title: Text('Открыть ${protocolName(t)}'),
-                        subtitle: Text('Порт ${t.port}'),
+                        title: Text(
+                          _assistance(t)
+                              ? protocolName(t)
+                              : 'Открыть ${protocolName(t)}',
+                        ),
+                        subtitle: Text(
+                          _assistance(t)
+                              ? 'Текущий экран Windows с согласия пользователя'
+                              : 'Порт ${t.port}',
+                        ),
                         onTap: () => Navigator.pop(context, t),
                       ),
                   ],
@@ -165,6 +186,8 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
   ViewChannel? channel;
   SshTerminal? ssh;
   RdpDesktop? rdp;
+  RfbViewer? viewer;
+  bool get assistance => _assistance(widget.target);
   File? keyFile;
   List<SSHKeyPair>? keys;
   bool busy = true, ended = false, closing = false;
@@ -278,12 +301,14 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
       return;
     }
     final login = username.text.trim();
-    if (login.isEmpty ||
+    if ((!assistance && login.isEmpty) ||
         code.text.length != 6 ||
         (isSsh && keyFile == null) ||
-        (!isSsh && !validLocalLogin(login, password.text))) {
+        (!assistance && !isSsh && !validLocalLogin(login, password.text))) {
       setState(
-        () => problem = 'Заполните данные входа и шестизначный код TOTP.',
+        () => problem = assistance
+            ? 'Введите шестизначный код TOTP.'
+            : 'Заполните данные входа и шестизначный код TOTP.',
       );
       return;
     }
@@ -355,7 +380,19 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
             final selected = keys!;
             keys = null;
             unawaited(terminal.start(login, selected));
-          } else if (!isSsh &&
+          } else if (assistance &&
+              viewer == null &&
+              s.phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE) {
+            final attached = channel!;
+            viewer = RfbViewer(
+              attached.input,
+              attached.write,
+              control:
+                  widget.target.protocol ==
+                  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL,
+            );
+          } else if (!assistance &&
+              !isSsh &&
               rdp == null &&
               s.phase ==
                   api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_TARGET_LOGIN) {
@@ -417,6 +454,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
     setState(() {
       ended = true;
     });
+    unawaited(viewer?.close());
     ssh?.dispose();
     rdp?.stop();
     keys = null;
@@ -447,6 +485,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
       closing = true;
       ended = true;
     });
+    unawaited(viewer?.close());
     final reply = _requestClose();
     ssh?.dispose();
     rdp?.stop();
@@ -491,6 +530,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
       channel?.close();
     }
     ssh?.dispose();
+    unawaited(viewer?.close());
     rdp?.dispose();
     keys = null;
     code.dispose();
@@ -521,7 +561,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Пространство ${widget.target.accountId} · Сеть ${widget.target.networkId} · Порт ${widget.target.port}',
+              'Пространство ${widget.target.accountId} · Сеть ${widget.target.networkId}${assistance ? ' · Текущий экран Windows' : ' · Порт ${widget.target.port}'}',
             ),
             if (s != null && s.hasAccessUntil())
               Text('Доступ до ${s.accessUntil.toDateTime().toLocal()}'),
@@ -551,15 +591,16 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
               Expanded(
                 child: ListView(
                   children: [
-                    TextField(
-                      controller: username,
-                      enabled: !busy,
-                      decoration: InputDecoration(
-                        labelText: isSsh
-                            ? 'Пользователь SSH'
-                            : 'Локальный пользователь Windows',
+                    if (!assistance)
+                      TextField(
+                        controller: username,
+                        enabled: !busy,
+                        decoration: InputDecoration(
+                          labelText: isSsh
+                              ? 'Пользователь SSH'
+                              : 'Локальный пользователь Windows',
+                        ),
                       ),
-                    ),
                     if (isSsh)
                       OutlinedButton.icon(
                         icon: const Icon(Icons.key),
@@ -578,18 +619,19 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
                               : 'Выбран ключ ${keyFile!.uri.pathSegments.last}',
                         ),
                       ),
-                    TextField(
-                      controller: password,
-                      enabled: !busy,
-                      obscureText: true,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: InputDecoration(
-                        labelText: isSsh
-                            ? 'Парольная фраза ключа, если задана'
-                            : 'Пароль локальной учётной записи',
+                    if (!assistance)
+                      TextField(
+                        controller: password,
+                        enabled: !busy,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: InputDecoration(
+                          labelText: isSsh
+                              ? 'Парольная фраза ключа, если задана'
+                              : 'Пароль локальной учётной записи',
+                        ),
                       ),
-                    ),
                     TextField(
                       controller: code,
                       enabled: !busy,
@@ -610,6 +652,16 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
                       child: const Text('Подтвердить и подключиться'),
                     ),
                   ],
+                ),
+              ),
+            if (viewer != null && !ended)
+              Expanded(
+                child: RfbSurface(
+                  viewer: viewer!,
+                  until: s!.accessUntil.toDateTime(),
+                  onEnd: () {
+                    if (mounted && !ended) unawaited(_close());
+                  },
                 ),
               ),
             if (ssh != null && !ended)
@@ -678,6 +730,8 @@ String remoteStatus(api.RemoteAccessSnapshot s) {
       'Ожидается подтверждение запуска',
     api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AUTHORIZED =>
       'Доступ разрешён. Открывается канал',
+    api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_CONSENT =>
+      'Ожидается согласие пользователя Windows',
     api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_TARGET_LOGIN =>
       'Выполняется вход на целевой машине',
     api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE => 'Сеанс открыт',
