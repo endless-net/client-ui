@@ -325,6 +325,22 @@ void main() {
     expect(trustMessage, findsNothing);
     expect(find.text('Карта сети отклонена при проверке.'), findsOneWidget);
     for (final entry in {
+      'client.connection.refresh_state':
+          'При обновлении карты сети не удалось прочитать или сохранить состояние подключения. Туннель остановлен.',
+      'client.connection.refresh_authorization':
+          'При обновлении карты сети не удалось подтвердить разрешение на применение карты. Туннель остановлен.',
+      'client.connection.refresh_address':
+          'При обновлении карты сети не удалось подготовить или проверить IP-адрес туннеля. Туннель остановлен.',
+      'client.connection.refresh_routes':
+          'При обновлении карты сети не удалось обновить маршруты Windows. Туннель остановлен.',
+      'client.connection.refresh_filters':
+          'При обновлении карты сети не удалось обновить правила сетевой фильтрации Windows. Туннель остановлен.',
+      'client.connection.refresh_paths':
+          'При обновлении карты сети не удалось применить пути к другим устройствам. Туннель остановлен.',
+      'client.connection.refresh_dns':
+          'При обновлении карты сети не удалось применить настройки DNS. Туннель остановлен.',
+      'client.connection.refresh_context':
+          'При обновлении карты сети не удалось начать применение карты сети. Туннель остановлен.',
       'client.connection.dns_assignment_invalid':
           'В назначении DNS есть ошибка. Проверьте настройки DNS этой сети.',
       'client.connection.dns_unsupported':

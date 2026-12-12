@@ -147,6 +147,22 @@ class ConnectivityPanel extends StatelessWidget {
     required bool retryScheduled,
   }) {
     final operation = switch (f.reasonKey) {
+      'client.connection.refresh_state' =>
+        'При обновлении карты сети не удалось прочитать или сохранить состояние подключения. Туннель остановлен.',
+      'client.connection.refresh_authorization' =>
+        'При обновлении карты сети не удалось подтвердить разрешение на применение карты. Туннель остановлен.',
+      'client.connection.refresh_address' =>
+        'При обновлении карты сети не удалось подготовить или проверить IP-адрес туннеля. Туннель остановлен.',
+      'client.connection.refresh_routes' =>
+        'При обновлении карты сети не удалось обновить маршруты Windows. Туннель остановлен.',
+      'client.connection.refresh_filters' =>
+        'При обновлении карты сети не удалось обновить правила сетевой фильтрации Windows. Туннель остановлен.',
+      'client.connection.refresh_paths' =>
+        'При обновлении карты сети не удалось применить пути к другим устройствам. Туннель остановлен.',
+      'client.connection.refresh_dns' =>
+        'При обновлении карты сети не удалось применить настройки DNS. Туннель остановлен.',
+      'client.connection.refresh_context' =>
+        'При обновлении карты сети не удалось начать применение карты сети. Туннель остановлен.',
       'client.connection.signed_map_expired' => 'Срок приёма подписанной карты истёк. Для применения требуется свежая карта. (client.connection.signed_map_expired)',
       'client.connection.permission_revoked' => 'Разрешение на передачу трафика через туннель отозвано. (client.connection.permission_revoked)',
       'client.connection.access_denied' => 'Доступ к подключению запрещён. За уточнением причины обратитесь к администратору доступа. (client.connection.access_denied)',
