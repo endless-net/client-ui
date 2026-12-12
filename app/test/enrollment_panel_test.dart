@@ -296,10 +296,27 @@ void main() {
         findsOneWidget,
       );
       client.value = fixture.makeAttempt()
-        ..certainty = api.EnrollmentCertainty.ENROLLMENT_CERTAINTY_UNCERTAIN;
+        ..certainty = api.EnrollmentCertainty.ENROLLMENT_CERTAINTY_UNCERTAIN
+        ..recoveryDeadline = Timestamp.fromDateTime(
+          fixture.now.add(const Duration(minutes: 2)),
+        )
+        ..restriction = api.Restriction(
+          reasonKey: 'client.enrollment.outcome_unknown',
+        );
       await c.refresh();
       await tester.pump();
       expect(find.text('Исход регистрации пока неизвестен'), findsOneWidget);
+      expect(find.textContaining('Служба пока не подтвердила'), findsOneWidget);
+      for (final reason in ['default_target', 'registration']) {
+        client.value.restriction.reasonKey = 'client.$reason.invalid_response';
+        await c.refresh();
+        await tester.pump();
+        expect(
+          find.textContaining('Не удалось проверить ответ'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('ограничении'), findsNothing);
+      }
       expect(find.text('Начать новую попытку входа'), findsNothing);
       expect(find.text('Открыть вход в браузере'), findsNothing);
       await tester.pumpWidget(const SizedBox());

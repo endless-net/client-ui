@@ -133,6 +133,11 @@ class _EnrollmentPanelState extends State<EnrollmentPanel> {
   String _reason(String key) => switch (key) {
     'client.owner.required' || 'ui.permission_required' =>
       'Действие доступно владельцу локального клиента.',
+    'client.enrollment.outcome_unknown' =>
+      'Служба пока не подтвердила результат. Проверьте исходную попытку.',
+    'client.default_target.invalid_response' => 'Не удалось проверить ответ сервера при выборе сети. Регистрация устройства ещё не началась.',
+    'client.registration.invalid_response' =>
+      'Не удалось проверить ответ о регистрации. Проверьте исходную попытку.',
     'ui.stale_state' => 'Состояние изменилось. Проверьте текущую попытку.',
     'ui.contract_mismatch' =>
       'Установите согласованные версии клиента и интерфейса.',
