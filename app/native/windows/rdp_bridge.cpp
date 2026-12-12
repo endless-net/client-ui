@@ -1,7 +1,13 @@
 #include "rdp_certificate.h"
 
+#ifdef __ANDROID__
+#include <winpr/synch.h>
+#include <winpr/handle.h>
+#include <openssl/crypto.h>
+#else
 #include <winsock2.h>
 #include <windows.h>
+#endif
 
 #include "rdp_settings.h"
 #include <freerdp/freerdp.h>
@@ -69,7 +75,11 @@ struct Session {
   }
   void clear_password() {
     if (!password.empty())
+#ifdef __ANDROID__
+      OPENSSL_cleanse(password.data(), password.size());
+#else
       SecureZeroMemory(password.data(), password.size());
+#endif
     password.clear();
   }
   void stop_locked() {
@@ -336,7 +346,11 @@ void run(Session *s) {
 }
 } // namespace
 
+#ifdef __ANDROID__
+#define EN_RDP extern "C" __attribute__((visibility("default")))
+#else
 #define EN_RDP extern "C" __declspec(dllexport)
+#endif
 EN_RDP void *en_rdp_new(const char *host, int port) {
   if (!host || !*host || strlen(host) > 253 || port < 1 || port > 65535)
     return nullptr;

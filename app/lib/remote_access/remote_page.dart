@@ -157,7 +157,9 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
   final code = TextEditingController(),
       username = TextEditingController(),
       password = TextEditingController();
-  final pins = WindowsRemotePins();
+  final RemotePins pins = Platform.isAndroid
+      ? AndroidRemotePins()
+      : WindowsRemotePins();
   api.RemoteAccessSnapshot? snapshot;
   Future<api.RemoteAccessSnapshot>? _preparing;
   ViewChannel? channel;
@@ -613,6 +615,49 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
             if (ssh != null && !ended)
               Expanded(child: TerminalView(ssh!.terminal)),
             if (rdp != null && !ended) Expanded(child: RemoteDesktopView(rdp!)),
+            if (Platform.isAndroid && rdp != null && !ended)
+              ListenableBuilder(
+                listenable: rdp!,
+                builder: (context, _) {
+                  if (!rdp!.active) return const SizedBox.shrink();
+                  void key(int code) {
+                    rdp!.send(false, 0, code, 0);
+                    rdp!.send(false, 0x8000, code, 0);
+                  }
+
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Ввод на удалённом ПК',
+                          ),
+                          obscureText: true,
+                          enableIMEPersonalizedLearning: false,
+                          onSubmitted: (text) {
+                            for (final unit in text.codeUnits) {
+                              rdp!.send(false, 0, unit, 1);
+                              rdp!.send(false, 0x8000, unit, 1);
+                            }
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Backspace',
+                        onPressed: () => key(14),
+                        icon: const Icon(Icons.backspace_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Enter',
+                        onPressed: () => key(28),
+                        icon: const Icon(Icons.keyboard_return),
+                      ),
+                    ],
+                  );
+                },
+              ),
             if (ended &&
                 s?.phase != api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_STOPPED &&
                 s?.phase != api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_DENIED)

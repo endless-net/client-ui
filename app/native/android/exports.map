@@ -1,0 +1,4 @@
+{
+  global: JNI_OnLoad; JNI_OnUnload; en_rdp_*; Java_net_endlessnet_endlessnet_1client_1ui_AndroidDocuments_moveDocument;
+  local: *;
+};

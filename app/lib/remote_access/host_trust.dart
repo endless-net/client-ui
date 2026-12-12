@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -10,6 +11,21 @@ import '../app/windows_user_services.dart';
 abstract interface class RemotePins {
   Future<String?> read(String scope);
   Future<bool> replace(String scope, String? expected, String value);
+}
+
+final class AndroidRemotePins implements RemotePins {
+  static const channel = MethodChannel('net.endlessnet/client');
+  @override
+  Future<String?> read(String scope) =>
+      channel.invokeMethod<String>('readPin', {'scope': scope});
+  @override
+  Future<bool> replace(String scope, String? expected, String value) async =>
+      await channel.invokeMethod<bool>('replacePin', {
+        'scope': scope,
+        'expected': expected,
+        'value': value,
+      }) ==
+      true;
 }
 
 String remotePinScope(String profile, api.RemoteAccessTarget target) => sha256

@@ -14,3 +14,4 @@ key.properties
 **/*.jks
 **/*.p12
 /app/src/main/jniLibs/
+/app/src/main/assets/rdp-licenses/

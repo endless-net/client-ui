@@ -46,14 +46,19 @@ internal class ManagedSettingsBridge(private val context: Context) {
         val dir = File(context.noBackupFilesDir, "enrollment")
         check(dir.isDirectory || dir.mkdirs())
         val file = AtomicFile(File(dir, "managed-settings.json"))
+        val bytes = payload.toString().toByteArray()
+        // The dashboard polls telemetry every second. Avoid a durable write
+        // unless the OS snapshot actually changed.
+        if (file.baseFile.isFile && file.baseFile.length() == bytes.size.toLong() &&
+            file.readFully().contentEquals(bytes)) return
         val stream = file.startWrite()
-        try { stream.write(payload.toString().toByteArray()); file.finishWrite(stream) }
+        try { stream.write(bytes); file.finishWrite(stream) }
         catch (e: Exception) { file.failWrite(stream); throw e }
     }
 
     // Pending calls and child identity are owned by the Android main thread.
     fun call(method: String?, bytes: ByteArray?, result: MethodChannel.Result, open: () -> Unit) {
-        if (method !in setOf("list", "set", "reset") || bytes == null || bytes.size > 8192 || pending.size >= 8) {
+        if (method !in setOf("list", "set", "reset", "status", "peers", "getFile", "listFileTransfers", "sendFile", "acceptFile", "cancelFile", "operateOnFile", "sharedFileResult", "browseFolder", "listFolders", "setFolder", "revokeFolder") || bytes == null || bytes.size > 8192 || pending.size >= 8) {
             result.error("invalid", null, null); return
         }
         val id = ++sequence
@@ -96,7 +101,7 @@ internal class ManagedSettingsBridge(private val context: Context) {
         }
     }
     fun reply(process: Process, line: String) {
-        if (child !== process || line.length > 65536) return
+        if (child !== process || line.length > 6 * 1024 * 1024) return
         val parts = line.split(' ', limit = 3)
         if (parts.size != 3) return
         val id = parts[1].toLongOrNull() ?: return

@@ -1,3 +1,9 @@
+import 'device_name.dart';
+
+import 'dart:io';
+
+import 'android_documents.dart';
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:file_selector_windows/file_selector_windows.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +16,9 @@ import 'file_transfers.dart' show chooseFileDestination;
 
 const _read = api.FolderAccessMode.FOLDER_ACCESS_MODE_READ;
 const _write = api.FolderAccessMode.FOLDER_ACCESS_MODE_READ_WRITE;
-Future<String?> chooseFolderSource() async =>
-    (await FileSelectorWindows().openFile())?.path;
+Future<String?> chooseFolderSource() async => Platform.isAndroid
+    ? await pickAndroidDocument()
+    : (await FileSelectorWindows().openFile())?.path;
 
 Future<String?> chooseSharedFolder() =>
     FileSelectorWindows().getDirectoryPath();
@@ -115,7 +122,14 @@ class _SharedFoldersState extends State<SharedFolders> {
     api.SharedFolderGrant? existing,
     bool add = false,
   }) async {
-    final path = existing == null ? await widget.chooseFolder() : null;
+    if (!mounted) return;
+    String? path;
+    if (existing == null) {
+      final selection = Platform.isAndroid
+          ? chooseAndroidFolder(context)
+          : widget.chooseFolder();
+      path = await selection;
+    }
     if (!mounted || (existing == null && (path == null || path.isEmpty))) {
       return;
     }
@@ -332,6 +346,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     }
     setState(() {
       pending = !result.outcomeConfirmed;
+      if (!pending && !result.completed) downloaded = null;
       outcome = pending
           ? 'Результат пока не подтверждён'
           : result.completed
@@ -411,6 +426,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     }
   }
 
+  String? downloaded;
   Future<void> _operate(String name, _FileAction selected) async {
     if (loading || pending || choosing) {
       return;
@@ -418,7 +434,10 @@ class _FolderBrowserState extends State<_FolderBrowser> {
     choosing = true;
     try {
       final file = switch (selected) {
-        _FileAction.save => await widget.chooseDestination(),
+        _FileAction.save =>
+          Platform.isAndroid
+              ? await androidDestination(name)
+              : await widget.chooseDestination(),
         _FileAction.create ||
         _FileAction.replace => await widget.chooseSource(),
         _FileAction.rename || _FileAction.delete => await _changeName(
@@ -456,6 +475,7 @@ class _FolderBrowserState extends State<_FolderBrowser> {
         operationId = id;
         pending = true;
         action = selected;
+        downloaded = selected == _FileAction.save ? file : null;
         outcome = 'Ожидание результата…';
       });
       try {
@@ -614,6 +634,8 @@ class _FolderBrowserState extends State<_FolderBrowser> {
               next.isEmpty)
             const Text('Папка пуста'),
           if (outcome.isNotEmpty) Text(outcome),
+          if (Platform.isAndroid && !pending && downloaded != null)
+            ExportDocument(downloaded!),
           if (pending)
             TextButton(
               onPressed: loading ? null : _queryResult,
@@ -732,10 +754,7 @@ class _FolderGrantDialogState extends State<_FolderGrantDialog> {
                     child: Text('Все устройства получателя'),
                   ),
                   for (final p in widget.peers)
-                    DropdownMenuItem(
-                      value: p.id,
-                      child: Text(p.hostname.isEmpty ? p.id : p.hostname),
-                    ),
+                    DropdownMenuItem(value: p.id, child: Text(deviceName(p))),
                 ],
                 onChanged: (v) => setState(() => node = v ?? ''),
               ),

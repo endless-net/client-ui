@@ -1,3 +1,4 @@
+import 'device_name.dart';
 import '../mcp/protocol.dart' show recordUiFailure;
 
 import 'dart:async';
@@ -26,11 +27,13 @@ class NetworkPeerList extends StatefulWidget {
     required this.status,
     this.remoteProtocols = const {},
     this.table = false,
+    this.mobile = false,
     this.probePing = probeOverlayPing,
   });
 
   final Future<String?> Function(String) probePing;
   final bool table;
+  final bool mobile;
   final PeerClient client;
   final Duration timeout;
   final api.Status status;
@@ -80,7 +83,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
 
   RemoteMachineActions? _remoteActions(api.Peer peer) {
     final client = widget.client;
-    if (!Platform.isWindows ||
+    if (!(Platform.isWindows || Platform.isAndroid) ||
         client is! RemoteAccessClient ||
         widget.remoteProtocols.isEmpty) {
       return null;
@@ -194,7 +197,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       _pendingPings.clear();
       _inFlightPings.clear();
     }
-    if (widget.table &&
+    if ((widget.table || widget.mobile) &&
         !_loading &&
         (scopeChanged ||
             oldWidget.status.metadata.generatedAt !=
@@ -260,7 +263,19 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       setState(() {
         if (replace) _peers.clear();
         if (replace) _listSnapshot = snapshot;
-        _peers.addAll(peers);
+        if (widget.mobile) {
+          // A peer can move across the page boundary between two reads.
+          // Preserve row order while preferring its most recent observation.
+          final unique = {for (final peer in _peers) peer.id: peer};
+          for (final peer in peers) {
+            unique[peer.id] = peer;
+          }
+          _peers
+            ..clear()
+            ..addAll(unique.values);
+        } else {
+          _peers.addAll(peers);
+        }
         if (replace && !superseded()) {
           _expanded.retainAll(peers.map((peer) => peer.id));
         }
@@ -302,7 +317,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   @override
   Widget build(BuildContext context) {
     final transports = {
-      if (widget.table)
+      if (widget.table || widget.mobile)
         for (final transport in widget.status.peerTransports)
           transport.peerId: transport,
     };
@@ -391,13 +406,15 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               ],
             ),
           )
+        else if (widget.mobile)
+          for (final peer in _peers) _mobileCard(peer, transports[peer.id])
         else if (!widget.table)
           for (final peer in _peers)
             Card(
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
                 leading: const Icon(Icons.devices_outlined),
-                title: Text(peer.hostname.isEmpty ? peer.id : peer.hostname),
+                title: Text(deviceName(peer)),
                 trailing: _remoteActions(peer),
                 subtitle: peer.overlayAddresses.isEmpty
                     ? null
@@ -420,6 +437,61 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             child: const Text('Показать ещё'),
           ),
       ],
+    );
+  }
+
+  Widget _mobileCard(api.Peer peer, api.PeerTransportStatus? observation) {
+    final path =
+        observation?.selectedPath ?? api.PathKind.PATH_KIND_UNSPECIFIED;
+    final selected =
+        observation != null &&
+            observation.hasSelectedCandidate() &&
+            observation.selectedCandidate.kind == path
+        ? observation.selectedCandidate
+        : null;
+    final route = switch (path) {
+      api.PathKind.PATH_KIND_DIRECT => 'Direct',
+      api.PathKind.PATH_KIND_RELAY => 'Relay',
+      _ => 'Путь не подтверждён',
+    };
+    final online = peer.selectionReasonKey == 'client.transport.no_endpoint'
+        ? 'Офлайн'
+        : 'Онлайн';
+    return Card(
+      child: ExpansionTile(
+        key: PageStorageKey(peer.id),
+        title: Text(deviceName(peer)),
+        subtitle: Text([online, route, ...peer.overlayAddresses].join(' · ')),
+        expandedAlignment: Alignment.centerLeft,
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (observation != null) ?directSearchLabel(observation),
+          Text('Протокол  ${_protocol(observation, path)}'),
+          Text('Задержка  ${_ping(selected)}'),
+          Text('Потери  ${_packetLoss(selected)}'),
+          if (selected != null && selected.endpoint.isNotEmpty)
+            SelectableText(selected.endpoint),
+          if (observation != null && observation.hasDirectAttempt())
+            DirectAttemptDetails(attempt: observation.directAttempt),
+          ?_remoteActions(peer),
+          if (widget.client is FileTransferClient)
+            TextButton.icon(
+              icon: const Icon(Icons.send_outlined),
+              label: const Text('Передать файл'),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => FileTransfers(
+                    client: widget.client as FileTransferClient,
+                    status: widget.status,
+                    timeout: widget.timeout,
+                    peers: [peer],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -446,7 +518,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         ? observation.selectedCandidate
         : null;
     final expanded = _expanded.contains(peer.id);
-    final name = peer.hostname.isEmpty ? peer.id : peer.hostname;
+    final name = deviceName(peer);
     final address = peer.overlayAddresses.firstOrNull;
     final target = address == null ? null : (peer.id, address);
     void toggle() => setState(() {

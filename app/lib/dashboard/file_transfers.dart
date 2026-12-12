@@ -1,8 +1,14 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:file_selector_windows/file_selector_windows.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../client/file_transfer_client.dart';
+import 'android_documents.dart';
+import 'device_name.dart';
 
 String deliveryText(api.FileDeliveryState state) {
   return switch (state) {
@@ -44,10 +50,12 @@ Future<String?> chooseFileDestination() async =>
     (await FileSelectorWindows().getSaveLocation())?.path;
 
 class _FileTransfersState extends State<FileTransfers> {
-  final picker = FileSelectorWindows();
   final transfers = <String, api.FileDelivery>{};
   String next = '';
   String? problem;
+  Timer? refresh;
+  bool refreshing = false;
+  int serial = 0;
   bool busy = false;
   api.ProfileRef get profile =>
       api.ProfileRef(profileId: widget.status.activeProfileId);
@@ -56,9 +64,37 @@ class _FileTransfersState extends State<FileTransfers> {
   void initState() {
     super.initState();
     _act(() => _load());
+    if (Platform.isAndroid) {
+      refresh = Timer.periodic(const Duration(seconds: 3), (_) async {
+        if (busy ||
+            next.isNotEmpty ||
+            !mounted ||
+            refreshing ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        refreshing = true;
+        try {
+          await _load(background: true);
+        } catch (_) {
+          if (mounted && !busy) {
+            setState(() => problem = 'Не удалось обновить состояние передачи.');
+          }
+        } finally {
+          refreshing = false;
+        }
+      });
+    }
   }
 
-  Future<void> _load({bool more = false}) async {
+  @override
+  void dispose() {
+    refresh?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool more = false, bool background = false}) async {
+    final token = serial;
     final r = await widget.client.listFileTransfers(
       api.ListFileTransfersRequest(
         profile: profile,
@@ -67,22 +103,38 @@ class _FileTransfersState extends State<FileTransfers> {
       ),
       widget.timeout,
     );
-    if (!mounted) return;
+    if (!mounted || token != serial || background && busy) return;
     if (!more) transfers.clear();
     for (final d in r.transfers) {
       transfers[d.operationId] = d;
     }
     next = r.nextPageToken;
+    if (background) {
+      setState(() {
+        if (problem == 'Не удалось обновить состояние передачи.') {
+          problem = null;
+        }
+      });
+    }
   }
 
   Future<void> _act(Future<void> Function() fn) async {
     if (busy) return;
+    serial++;
     setState(() {
       busy = true;
       problem = null;
     });
     try {
       await fn();
+    } on PlatformException catch (error) {
+      if (mounted) {
+        problem = error.code == 'document_io'
+            ? 'Не удалось прочитать документ. Проверьте доступ и свободное место на телефоне.'
+            : 'Не удалось выполнить операцию. Обновите список.';
+      }
+    } on FileSystemException {
+      if (mounted) problem = 'Проверьте доступ к файлу и свободное место.';
     } catch (_) {
       if (mounted) problem = 'Служба не подтвердила операцию. Обновите список, чтобы проверить результат.';
     } finally {
@@ -110,7 +162,11 @@ class _FileTransfersState extends State<FileTransfers> {
   }
 
   Future<void> _decision(api.FileDelivery offered, bool accept) async {
-    final path = accept ? await widget.selectDestination() : null;
+    final path = accept
+        ? (Platform.isAndroid
+              ? await androidDestination(offered.displayName)
+              : await widget.selectDestination())
+        : null;
     if (!mounted || (accept && (path == null || path.isEmpty))) return;
     final mutation = await _mutation();
     final id = newFileCommandId();
@@ -146,7 +202,9 @@ class _FileTransfersState extends State<FileTransfers> {
       builder: (_) => _RecipientDialog(peers: widget.peers),
     );
     if (who == null || !mounted) return;
-    final file = await picker.openFile();
+    final file = Platform.isAndroid
+        ? await pickAndroidDocument()
+        : (await FileSelectorWindows().openFile())?.path;
     if (file == null || !mounted) return;
     final mutation = await _mutation();
     final operation = newFileCommandId();
@@ -158,7 +216,7 @@ class _FileTransfersState extends State<FileTransfers> {
           mutation: mutation,
           operationId: operation,
           recipient: who,
-          localSource: file.path,
+          localSource: file,
         ),
         widget.timeout,
       ),
@@ -242,7 +300,9 @@ class _FileTransfersState extends State<FileTransfers> {
                   if (d.state ==
                           api.FileDeliveryState.FILE_DELIVERY_STATE_DELIVERED &&
                       d.receivedLocalPath.isNotEmpty)
-                    SelectableText(d.receivedLocalPath),
+                    Platform.isAndroid
+                        ? ExportDocument(d.receivedLocalPath)
+                        : SelectableText(d.receivedLocalPath),
                   if (d.state ==
                           api
                               .FileDeliveryState
@@ -301,7 +361,7 @@ class _RecipientDialog extends StatefulWidget {
 }
 
 class _RecipientDialogState extends State<_RecipientDialog> {
-  String? node;
+  late String? node = widget.peers.length == 1 ? widget.peers.first.id : null;
   String user = '';
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -315,10 +375,7 @@ class _RecipientDialogState extends State<_RecipientDialog> {
           isExpanded: true,
           items: [
             for (final p in widget.peers)
-              DropdownMenuItem(
-                value: p.id,
-                child: Text(p.hostname.isEmpty ? p.id : p.hostname),
-              ),
+              DropdownMenuItem(value: p.id, child: Text(deviceName(p))),
           ],
           onChanged: (v) => setState(() => node = v),
         ),

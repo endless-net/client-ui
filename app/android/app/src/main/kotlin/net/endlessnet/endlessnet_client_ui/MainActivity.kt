@@ -21,6 +21,10 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
+    // WinPR uses JNI for Unicode conversion. Dart FFI alone does not run JNI_OnLoad.
+    private val rdpReady by lazy { runCatching { System.loadLibrary("endlessnet_rdp") }.isSuccess }
+    private val documents by lazy { AndroidDocuments(this) }
+    private val updates by lazy { ApkUpdates(this) }
     private val lock = Any()
     private val settings by lazy { ManagedSettingsBridge(applicationContext) }
     private val receiver = object : BroadcastReceiver() {
@@ -42,13 +46,42 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "net.endlessnet/client").setMethodCallHandler { call, result ->
             when (call.method) {
+                "addDocument" -> documents.add(call.argument<String>("path"), call.argument<String>("destination"), result)
+                "pickDocument" -> documents.pick(result)
+                "saveDocument" -> documents.save(call.argument<String>("path"), result)
+                "remoteSocket" -> result.success(if (rdpReady) File(noBackupFilesDir, "enrollment/rdp.sock").path else null)
+                "readPin", "replacePin" -> {
+                    val scope = call.argument<String>("scope")
+                    val value = call.argument<String>("value")
+                    val expected = call.argument<String>("expected")
+                    val hex = Regex("[0-9a-f]{64}")
+                    val pins = getSharedPreferences("remote_pins", MODE_PRIVATE)
+                    when {
+                        scope == null || !scope.matches(hex) -> result.error("scope", null, null)
+                        call.method == "readPin" -> result.success(pins.getString(scope, null))
+                        value == null || !value.matches(hex) || pins.getString(scope, null) != expected -> result.success(false)
+                        else -> result.success(pins.edit().putString(scope, value).commit())
+                    }
+                }
+                "exchangeRoot" -> result.success(documents.base.path)
+                "checkUpdate" -> updates.checkRelease(result)
+                "installUpdate" -> updates.install(call.argument<String>("tag"), result)
                 "settingsRpc" -> settings.call(call.argument<String>("method"), call.argument<ByteArray>("data"), result) { launch("settings") }
                 "settingsClose" -> {
                     synchronized(lock) { if (mode == "settings") process?.destroy() }
                     result.success(null)
                 }
                 "status" -> result.success(mapOf("state" to status, "registered" to registered, "loginReady" to (login != null)))
-                "enroll" -> { launch("enroll"); result.success(null) }
+                "deviceName" -> result.success(Build.MODEL.trim().ifBlank { "Android" })
+                "enroll" -> {
+                    val name = call.argument<String>("name")?.trim().orEmpty()
+                    if (name.isBlank() || name.toByteArray().size > 128 || name.any { it.isISOControl() }) {
+                        result.error("name", "Недопустимое имя", null)
+                    } else {
+                        launch("enroll", name)
+                        result.success(null)
+                    }
+                }
                 "connect" -> {
                     val consent = VpnService.prepare(this)
                     if (consent == null) launch("connect") else startActivityForResult(consent, 8201)
@@ -81,12 +114,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (documents.finish(requestCode, resultCode, data)) return
         if (requestCode == 8201 && resultCode == Activity.RESULT_OK) launch("connect")
     }
 
     private fun processOrNull(): java.lang.Process? = synchronized(lock) { process }
 
-    private fun launch(operation: String) {
+    private fun launch(operation: String, hostname: String? = null) {
         synchronized(lock) {
             if (closed || starting || process != null) return
             starting = true
@@ -110,6 +144,9 @@ class MainActivity : FlutterActivity() {
                     synchronized(lock) {
                         check(!closed)
                         child = ProcessBuilder(binary.path, directory.path, id, operation)
+                            .apply {
+                                if (hostname != null) environment()["ENDLESSNET_ANDROID_HOSTNAME"] = hostname
+                            }
                             .redirectError(File("/dev/null")).start()
                         process = child
                     }

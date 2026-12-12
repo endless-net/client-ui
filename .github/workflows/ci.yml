@@ -77,7 +77,7 @@ jobs:
           - target: android-universal
             runner: ubuntu-26.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.target == 'android-universal' && 50 || 30 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
@@ -121,6 +121,9 @@ jobs:
         if: matrix.target == 'android-universal'
         run: |
           echo "$ANDROID_HOME/build-tools/36.1.0" >> "$GITHUB_PATH"
+      - name: Build embedded FreeRDP for Android
+        if: matrix.target == 'android-universal'
+        run: bash app/native/android/build.sh
       - name: Materialize Android release signing key
         if: matrix.target == 'android-universal' && startsWith(github.ref, 'refs/tags/v0.')
         shell: bash

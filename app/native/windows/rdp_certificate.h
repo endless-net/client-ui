@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
+#endif
 
 enum class RdpTrust { rejected, trusted, compare_fingerprint };
 
@@ -14,6 +16,8 @@ RdpTrust VerifyRdpCertificate(const std::string &pem,
                               const std::string &server_name,
                               std::array<uint8_t, 32> &fingerprint);
 
+#ifdef _WIN32
 RdpTrust VerifyRdpChain(const std::string &pem, const std::string &server_name,
                         std::array<uint8_t, 32> &fingerprint,
                         HCERTCHAINENGINE engine, FILETIME *at, DWORD flags);
+#endif

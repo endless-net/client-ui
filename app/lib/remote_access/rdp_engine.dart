@@ -35,10 +35,11 @@ abstract interface class RdpEngine {
   void dispose();
 }
 
-String get _dllPath =>
-    File(Platform.resolvedExecutable).parent.uri
-        .resolve('endlessnet_rdp.dll')
-        .toFilePath();
+String get _dllPath => Platform.isAndroid
+    ? 'libendlessnet_rdp.so'
+    : File(Platform.resolvedExecutable).parent.uri
+          .resolve('endlessnet_rdp.dll')
+          .toFilePath();
 
 typedef _IoC = Int32 Function(Pointer<Void>, Pointer<Uint8>, Int32);
 typedef _Io = int Function(Pointer<Void>, Pointer<Uint8>, int);

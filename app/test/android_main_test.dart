@@ -1,9 +1,158 @@
 import 'package:endlessnet_client_ui/android_main.dart';
 import 'package:flutter/material.dart';
+import 'package:endlessnet_client_ui/dashboard/device_name.dart';
+import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('legacy Android label keeps distinct peers and real names intact', () {
+    final peer = api.Peer(
+      id: 'p',
+      hostname: androidEnrollmentPlaceholder,
+      overlayAddresses: ['100.96.0.2'],
+    );
+    expect(deviceName(peer), 'Android · 100.96.0.2');
+    expect(peer.hostname, androidEnrollmentPlaceholder);
+    peer.hostname = 'Pixel 9';
+    expect(deviceName(peer), 'Pixel 9');
+  });
+  testWidgets(
+    'Android pages a confirmed directory and drops it on loss of authority',
+    (tester) async {
+      const channel = MethodChannel('net.endlessnet/client');
+      var confirmed = true;
+      final metadata = api.SnapshotMetadata(instanceId: 'instance');
+      const fresh = api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT;
+      final device = api.Status(
+        activeProfileId: 'profile',
+        hostname: 'Телефон',
+        metadata: metadata,
+        agent: api.AgentStatus(snapshotState: fresh),
+        peerTransports: [
+          api.PeerTransportStatus(
+            peerId: 'pc',
+            selectedPath: api.PathKind.PATH_KIND_DIRECT,
+            engine: 'wireguard',
+            protocolVersion: '1',
+          ),
+        ],
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'status') {
+          return {'registered': true, 'state': 'VPN_INTERFACE_READY'};
+        }
+        if (call.method == 'remoteSocket') {
+          throw PlatformException(code: 'unavailable');
+        }
+        if (call.method != 'settingsRpc') return null;
+        if (call.arguments['method'] == 'status') {
+          return api.GetStatusResponse(
+            status: confirmed ? device : api.Status(),
+          ).writeToBuffer();
+        }
+        final req = api.ListPeersRequest.fromBuffer(
+          call.arguments['data'] as Uint8List,
+        );
+        expect(req.profile.profileId, 'profile');
+        final first = req.page.pageToken.isEmpty;
+        return api.ListPeersResponse(
+          snapshotState: fresh,
+          page: api.PageResponse(
+            metadata: metadata,
+            nextPageToken: first ? 'next' : '',
+          ),
+          peers: [
+            if (!first)
+              api.Peer(
+                id: 'pc',
+                hostname: 'Ноутбук',
+                overlayAddresses: ['100.96.0.5'],
+              ),
+            api.Peer(
+              id: first ? 'pc' : 'server',
+              hostname: first ? 'Ноутбук' : 'Сервер',
+              overlayAddresses: [first ? '100.96.0.5' : '100.96.0.6'],
+            ),
+          ],
+        ).writeToBuffer();
+      });
+      await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
+      await tester.pumpAndSettle();
+      expect(find.text('Телефон'), findsOneWidget);
+      expect(find.textContaining('Direct'), findsOneWidget);
+      await tester.ensureVisible(find.text('Показать ещё'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Показать ещё'));
+      await tester.pumpAndSettle();
+      expect(find.text('Сервер'), findsOneWidget);
+      expect(find.text('Ноутбук'), findsOneWidget);
+      confirmed = false;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Ноутбук'), findsNothing);
+      expect(find.text('Сервер'), findsNothing);
+      expect(find.text('Передача файлов'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('Only install the displayed APK after explicit consent', (
+    tester,
+  ) async {
+    const channel = MethodChannel('net.endlessnet/client');
+    final installs = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'status') return {'state': 'IDLE'};
+      if (call.method == 'checkUpdate') {
+        return {'current': '0.21.4', 'tag': 'v0.22.0'};
+      }
+      if (call.method == 'installUpdate') {
+        installs.add(call.arguments['tag'] as String);
+        return 'permission';
+      }
+      return null;
+    });
+    await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
+    await tester.pumpAndSettle();
+    expect(installs, isEmpty);
+    await tester.tap(find.text('Скачать и установить v0.22.0'));
+    await tester.pumpAndSettle();
+    expect(installs, ['v0.22.0']);
+    expect(find.textContaining('Разрешите установку'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('Android uses the confirmed model or edited name', (
+    tester,
+  ) async {
+    const channel = MethodChannel('net.endlessnet/client');
+    final names = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'status') return {'state': 'IDLE'};
+      if (call.method == 'deviceName') return 'Pixel 9';
+      if (call.method == 'enroll') names.add(call.arguments['name'] as String);
+      return null;
+    });
+    await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Добавить устройство'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pixel 9'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), ' ');
+    await tester.tap(find.text('Продолжить'));
+    await tester.pumpAndSettle();
+    expect(names, isEmpty);
+    await tester.enterText(find.byType(TextFormField), '  Телефон  ');
+    await tester.tap(find.text('Продолжить'));
+    await tester.pumpAndSettle();
+    expect(names, ['Телефон']);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('Android connection labels follow the native interface state', (
     tester,
   ) async {
@@ -15,6 +164,9 @@ void main() {
     ) async {
       if (call.method == 'status') {
         return {'state': state, 'registered': true};
+      }
+      if (call.method == 'settingsRpc' || call.method == 'checkUpdate') {
+        return null;
       }
       actions.add(call.method);
       state = call.method == 'connect' ? 'VPN_CONNECTING' : 'IDLE';
