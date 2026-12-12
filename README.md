@@ -85,22 +85,19 @@ publisher fixtures — границы выпуска/архивов. Испол�
 ```bash
 go run ./scripts/ci build --target linux-amd64
 go run ./scripts/ci build --target windows-amd64
-go run ./scripts/ci build --target darwin-amd64
-go run ./scripts/ci build --target darwin-arm64
+go run ./scripts/ci build --target android-universal
 ```
 
 Linux baseline — Ubuntu 26.04 с clang, cmake, ninja, pkg-config, GTK3 и C++ headers.
-Windows требует Visual Studio Desktop development with C++. macOS требует Xcode.
-Для macOS helper задаёт конкретный ARCHS и отключает production codesigning;
-исполняемый файл проверяется `lipo`. Windows PE и Linux ELF проверяются по headers.
-Обе macOS-архитектуры собираются на GitHub-hosted `macos-15-intel`:
-Xcode получает целевой `ARCHS`, а `lipo` отклоняет несовпадающий результат.
-Сборка arm64 на Intel не является проверкой запуска приложения на Apple Silicon.
+Windows требует Visual Studio Desktop development with C++. Windows PE и Linux ELF проверяются по headers.
+Для Android перед сборкой выполните `bash app/native/android/build.sh` на Linux с Android NDK r28c.
+Сборки macOS amd64 и arm64 временно отключены. Для возврата синхронно обновите
+`.github/workflows/ci.yml`, `.ci/profile.json` и `targets` в `scripts/ci/main.go`.
 Архив содержит весь Flutter bundle с библиотеками и assets, а не один executable.
 
 Выходы находятся в `.artifacts/`: архив, SHA256 и source/tool identity.
 Наличие локальных изменений записывается в identity; такой архив нельзя опубликовать.
-Нет web, Android или iOS target. Сборка не доказывает runtime-поведение ОС.
+Web и iOS не входят в матрицу. Сборка не доказывает runtime-поведение ОС.
 
 Tracked plugin registrants используют LF по `.gitattributes`, как Flutter generator.
 Это исключает ложный modified status после Windows checkout с `core.autocrlf=true`.
@@ -109,11 +106,11 @@ Tracked plugin registrants используют LF по `.gitattributes`, как
 ## CI и выпуск
 
 Автономный public workflow не читает Service Kit и приватный workspace.
-GitHub-hosted runners собирают Windows amd64, Linux amd64 и macOS amd64/arm64.
+GitHub-hosted runners собирают Windows amd64, Linux amd64 и Android для двух ABI.
 Branch, PR и manual validation сохраняют только Actions artifacts.
 
-Push обычного `v0.MINOR.PATCH` после checks и всех native builds публикует четыре
-архива, `checksums.txt`, `source.json` и автоматические notes. Helper сверяет peeled
+Push обычного `v0.MINOR.PATCH` после checks и всех native builds публикует два
+настольных архива, MSI, APK, `checksums.txt`, `source.json` и автоматические notes. Helper сверяет peeled
 remote tag с exact source commit. Частичный upload остаётся draft; повтор дополняет
 только недостающие идентичные assets. Конфликт bytes, перемещённый tag и отсутствие
 target завершаются ошибкой без перезаписи. Новые теги/releases ради проверки не нужны:
@@ -309,7 +306,7 @@ Client bundle содержит `client.exe`, драйверные DLL и их л
 Builder автоматически формирует и проверяет настройки настоящими Client/UI
 валидаторами. GitHub workflow делает это при сборке Windows, используя exact
 Client release/commit из `.ci/profile.json`; publisher проверяет MSI вместе
-с четырьмя runtime archives. UI получает активный профиль через локальный Client API. Installation ID, OS owner, SCM settings и state сохраняются при upgrade.
+с настольными архивами и APK. UI получает активный профиль через локальный Client API. Installation ID, OS owner, SCM settings и state сохраняются при upgrade.
 Build и publisher отклоняют pin, не совпадающий с latest stable Client release;
 при новом producer release требуется явно обновить pin и пересобрать MSI.
 `source.json` и release notes указывают bundled Client tag/commit.

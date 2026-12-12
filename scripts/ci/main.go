@@ -23,7 +23,7 @@ const flutterVersion = "3.47.7"
 const flutterRevision = "abaf9c523780a608bd46686fd5e53740a07077f8"
 const dartVersion = "3.13.5"
 
-var targets = []string{"linux-amd64", "windows-amd64", "darwin-amd64", "darwin-arm64", "android-universal"}
+var targets = []string{"linux-amd64", "windows-amd64", "android-universal"}
 var releaseTag = regexp.MustCompile("^v0[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$")
 var commitSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 var assetName = regexp.MustCompile("^[a-z0-9][a-z0-9-]*$")
