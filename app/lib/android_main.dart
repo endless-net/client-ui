@@ -113,7 +113,7 @@ class _AndroidClientState extends State<AndroidClient> {
     final busy = status == 'ENROLLING' || status == 'AWAITING_LOGIN';
     final vpn = status == 'VPN_CONNECTING' || status == 'VPN_INTERFACE_READY';
     final label = switch (status) {
-      'VPN_INTERFACE_READY' => 'VPN-интерфейс активен',
+      'VPN_INTERFACE_READY' => 'Сетевой интерфейс активен',
       'VPN_CONNECTING' => 'Подключение…',
       'AWAITING_LOGIN' => 'Подтвердите вход в браузере',
       'ENROLLING' => 'Регистрация устройства…',
@@ -154,7 +154,7 @@ class _AndroidClientState extends State<AndroidClient> {
           else if (registered)
             FilledButton(
               onPressed: () => invoke(vpn ? 'disconnect' : 'connect'),
-              child: Text(vpn ? 'Отключить VPN' : 'Подключить VPN'),
+              child: Text(vpn ? 'Отключиться' : 'Подключиться'),
             )
           else
             FilledButton(

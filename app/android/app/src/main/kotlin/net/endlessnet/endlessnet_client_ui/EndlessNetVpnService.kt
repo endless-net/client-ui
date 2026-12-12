@@ -82,13 +82,13 @@ class EndlessNetVpnService : VpnService() {
     private fun showForegroundNotification() {
         val channel = "endlessnet-vpn"
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(channel, "EndlessNet VPN", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(channel, "Подключение к сети", NotificationManager.IMPORTANCE_LOW)
         )
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         startForeground(105, Notification.Builder(this, channel)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
-            .setContentTitle("EndlessNet VPN")
+            .setContentTitle("Частная сеть EndlessNet")
             .setContentIntent(open)
             .setOngoing(true)
             .build())
