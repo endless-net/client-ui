@@ -146,6 +146,33 @@ void main() {
     expect(await queue.statuses(), isEmpty);
   });
 
+  test('delivery cannot outlast the remaining consent window', () async {
+    final storage = FixtureStorage();
+    var now = DateTime.utc(2026, 12, 8);
+    DateTime clock() => now;
+    final queue = ReportQueue(storage, clock: clock);
+    await queue.enqueue(Uint8List.fromList([1, 2, 3]));
+
+    const remaining = Duration(seconds: 1);
+    now = now.add(ReportQueue.lifetime - remaining);
+    final timeout = Completer<Duration>();
+    final delivery = ReportQueueDelivery(
+      queue,
+      (_, _, deadline) async {
+        timeout.complete(deadline);
+        return (outcome: ReportAttemptOutcome.unknown, number: null);
+      },
+      () async {},
+      clock: clock,
+    );
+    addTearDown(delivery.close);
+
+    expect(await timeout.future.timeout(const Duration(seconds: 2)), remaining);
+    await delivery.close();
+    now = now.add(remaining);
+    expect(await ReportQueue(storage, clock: clock).beginAttempt(), isNull);
+  });
+
   test('a restarted queue reuses the saved bytes and submission key', () async {
     final storage = FixtureStorage();
     var now = DateTime.utc(2026, 12, 8);

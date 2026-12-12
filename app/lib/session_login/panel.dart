@@ -25,7 +25,7 @@ class SessionLoginPanel extends StatelessWidget {
           : c.sessionActive
           ? 'Сессия пользователя действует.'
           : c.sessionExpired
-          ? 'Срок текущей сессии истёк. Нажмите «Подключить», чтобы проверить автоматическое продление.'
+          ? 'Срок пользовательской сессии истёк. Регистрация устройства сохранена. Для обновления сессии войдите снова.'
           : 'Текущая сессия пользователя не подтверждена.';
       final state = switch (a?.phase) {
         api.SessionLoginPhase.SESSION_LOGIN_PHASE_PREPARING =>
