@@ -136,7 +136,10 @@ final class EnrollmentController extends ChangeNotifier {
       !_rejected &&
       _link == EnrollmentLinkState.available &&
       _correlation != null &&
-      _attempt?.phase == api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED &&
+      (_attempt?.phase == api.EnrollmentPhase.ENROLLMENT_PHASE_EXPIRED ||
+          (_attempt?.phase == api.EnrollmentPhase.ENROLLMENT_PHASE_CANCELLED &&
+              _attempt?.restriction.reasonKey ==
+                  'client.enrollment.login_retry_available')) &&
       _attempt?.certainty ==
           api.EnrollmentCertainty.ENROLLMENT_CERTAINTY_KNOWN &&
       _attempt!.accountId.isEmpty &&
@@ -857,13 +860,11 @@ final class EnrollmentController extends ChangeNotifier {
   }) async {
     final record = _correlation;
     if (record != null) {
-      var until = _now().toUtc().add(const Duration(minutes: 2));
+      var until =
+          producerDeadline ?? _now().toUtc().add(const Duration(minutes: 2));
       if (_attempt case final known?) {
         final total = known.deadline.toDateTime();
         if (total.isBefore(until)) until = total;
-      }
-      if (producerDeadline != null && producerDeadline.isBefore(until)) {
-        until = producerDeadline;
       }
       final updated = record.uncertainUntil(until);
       if (updated.recoveryDeadline == record.recoveryDeadline) return;

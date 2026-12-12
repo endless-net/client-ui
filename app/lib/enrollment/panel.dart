@@ -133,6 +133,8 @@ class _EnrollmentPanelState extends State<EnrollmentPanel> {
   String _reason(String key) => switch (key) {
     'client.owner.required' || 'ui.permission_required' =>
       'Действие доступно владельцу локального клиента.',
+    'client.enrollment.login_retry_available' =>
+      'Можно начать вход заново. Ключи устройства сохранятся.',
     'client.enrollment.outcome_unknown' =>
       'Служба пока не подтвердила результат. Проверьте исходную попытку.',
     'client.default_target.invalid_response' => 'Не удалось проверить ответ сервера при выборе сети. Регистрация устройства ещё не началась.',
@@ -304,10 +306,15 @@ class _EnrollmentPanelState extends State<EnrollmentPanel> {
                 ),
             ],
             if (c.uncertain && c.correlation?.recoveryDeadline != null)
-              _deadline(
-                'Автоматическая проверка',
-                c.correlation!.recoveryDeadline!,
-              ),
+              if (c.correlation!.recoveryDeadline!.isAfter(widget.now()))
+                _deadline(
+                  'Автоматическая проверка',
+                  c.correlation!.recoveryDeadline!,
+                )
+              else
+                const Text(
+                  'Автоматическая проверка завершена. Можно проверить результат исходной попытки вручную.',
+                ),
             if (!widget.simple &&
                 widget.serverTrust != null &&
                 profile != null &&
