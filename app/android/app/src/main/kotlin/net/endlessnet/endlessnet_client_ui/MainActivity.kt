@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     }
     private var watchingSettings = false
     private var process: java.lang.Process? = null
+    private var disconnectRequested = false
     private var starting = false
     private var closed = false
     private var mode: String? = null
@@ -87,7 +88,16 @@ class MainActivity : FlutterActivity() {
                     if (consent == null) launch("connect") else startActivityForResult(consent, 8201)
                     result.success(null)
                 }
-                "disconnect" -> { processOrNull()?.destroy(); result.success(null) }
+                "disconnect" -> {
+                    val target = synchronized(lock) {
+                        if (mode == "connect" && status != "ERROR") {
+                            disconnectRequested = true
+                            process
+                        } else null
+                    }
+                    target?.destroy()
+                    result.success(null)
+                }
                 "login" -> {
                     val url = login?.let(Uri::parse)
                     if (url != null && url.scheme == "https" && url.host == "admin.endlessnet.ru" &&
@@ -143,6 +153,7 @@ class MainActivity : FlutterActivity() {
                     val binary = File(applicationInfo.nativeLibraryDir, "libendlessnet.so")
                     synchronized(lock) {
                         check(!closed)
+                        if (disconnectRequested) return@Thread
                         child = ProcessBuilder(binary.path, directory.path, id, operation)
                             .apply {
                                 if (hostname != null) environment()["ENDLESSNET_ANDROID_HOSTNAME"] = hostname
@@ -184,14 +195,14 @@ class MainActivity : FlutterActivity() {
                                 status = "IDLE"
                             }
                             line == "VPN_INTERFACE_READY" -> status = "VPN_INTERFACE_READY"
-                            line.startsWith("ERROR") -> status = "ERROR"
+                            line.startsWith("ERROR") -> reportFailure()
                         }
                     }
                 }
                 val code = owned.waitFor()
-                if (code != 0 && code != 143) status = "ERROR"
+                if (code != 0 && code != 143) reportFailure()
             } catch (_: Exception) {
-                status = "ERROR"
+                reportFailure()
             } finally {
                 child?.let { owned ->
                     if (owned.isAlive) {
@@ -206,12 +217,19 @@ class MainActivity : FlutterActivity() {
                     synchronized(lock) {
                         if (mode == "connect" && status != "ERROR") status = if (registered) "REGISTERED" else "IDLE"
                         process = null
+                        disconnectRequested = false
                         starting = false
                         mode = null
                     }
                 }
             }
         }.start()
+    }
+
+    // Process.destroy() can close the reader while the VPN worker is exiting.
+    // Only an explicit disconnect for this worker makes that exit expected.
+    private fun reportFailure() = synchronized(lock) {
+        if (!disconnectRequested) status = "ERROR"
     }
 
     private fun bindTunnel(payload: String) {

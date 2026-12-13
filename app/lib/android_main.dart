@@ -244,6 +244,18 @@ class _AndroidClientState extends State<AndroidClient> {
   String? updateHint;
   bool checking = false;
 
+  Future<Map<String, String?>?> _latestRelease() async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await channel.invokeMapMethod<String, String?>('checkUpdate');
+      } on PlatformException catch (error) {
+        if (error.code != 'update_unavailable' || attempt >= 2) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt == 0 ? 2 : 5));
+        if (!mounted) return null;
+      }
+    }
+  }
+
   Future<void> checkUpdate({bool install = false}) async {
     if (checking) return;
     setState(() {
@@ -261,9 +273,8 @@ class _AndroidClientState extends State<AndroidClient> {
             ? 'Разрешите установку из EndlessNet и повторите загрузку.'
             : 'Подтвердите установку в Android.';
       } else {
-        final release = await channel.invokeMapMethod<String, String?>(
-          'checkUpdate',
-        );
+        final release = await _latestRelease();
+        if (!mounted) return;
         if (release == null) throw StateError('release');
         version = release['current'];
         available = release['tag'];
@@ -271,10 +282,16 @@ class _AndroidClientState extends State<AndroidClient> {
             ? 'Установлена последняя версия'
             : 'Доступна версия $available';
       }
-    } catch (_) {
-      updateHint = install
-          ? 'Не удалось проверить или установить APK.'
-          : 'Не удалось проверить обновления.';
+    } catch (error) {
+      updateHint = switch (error) {
+        PlatformException(code: 'update_rate_limited') =>
+          'GitHub ограничил число запросов. Повторите проверку позже.',
+        PlatformException(code: 'update_tls') =>
+          'Не удалось установить защищённое соединение с GitHub.',
+        _ when install => 'Не удалось проверить или установить APK.',
+        PlatformException(code: 'update_unavailable') => 'Сервис обновлений недоступен. Проверьте соединение и повторите попытку.',
+        _ => 'Не удалось проверить данные выпуска.',
+      };
       available = null;
     } finally {
       if (mounted) setState(() => checking = false);

@@ -25,6 +25,15 @@ internal class ApkUpdates(private val activity: Activity) {
     private val artifact = "endlessnet-android.apk"
     private val installed get() = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
     private data class Offer(val tag: String, val code: Long, val size: Long, val digest: String)
+    private class RateLimited : Exception()
+    private class TemporaryFailure : java.io.IOException()
+
+    private fun errorCode(error: Throwable): String = when (error) {
+        is RateLimited -> "update_rate_limited"
+        is javax.net.ssl.SSLException -> "update_tls"
+        is java.io.IOException -> "update_unavailable"
+        else -> "update_failed"
+    }
 
     private fun <T> read(url: String, action: (InputStream) -> T): T {
         var next = URL(url)
@@ -42,6 +51,13 @@ internal class ApkUpdates(private val activity: Activity) {
                 when (connection.responseCode) {
                     200 -> return connection.inputStream.use(action)
                     301, 302, 303, 307, 308 -> next = URL(next, checkNotNull(connection.getHeaderField("Location")))
+                    429 -> throw RateLimited()
+                    403 -> {
+                        if (connection.getHeaderField("X-RateLimit-Remaining") == "0" ||
+                            connection.getHeaderField("Retry-After") != null) throw RateLimited()
+                        error("release forbidden")
+                    }
+                    408, 500, 502, 503, 504 -> throw TemporaryFailure()
                     else -> error("release unavailable")
                 }
             } finally { connection.disconnect() }
@@ -89,7 +105,7 @@ internal class ApkUpdates(private val activity: Activity) {
                 busy.set(false)
                 if (!activity.isDestroyed) {
                     runCatching { completion.getOrThrow().invoke() }
-                        .fold({ result.success(it) }, { result.error("update_failed", null, null) })
+                        .fold({ result.success(it) }, { result.error(errorCode(it), null, null) })
                 }
             }
         }.start()

@@ -7,6 +7,48 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final failure in [
+    'recover',
+    'update_unavailable',
+    'update_rate_limited',
+    'update_tls',
+    'update_failed',
+  ]) {
+    testWidgets('Android update check handles $failure', (tester) async {
+      const channel = MethodChannel('net.endlessnet/client');
+      var attempts = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'status') return {'state': 'IDLE'};
+        if (call.method != 'checkUpdate') return null;
+        attempts++;
+        if (failure == 'recover' && attempts == 2) {
+          return {'current': '0.23.3', 'tag': null};
+        }
+        throw PlatformException(
+          code: failure == 'recover' ? 'update_unavailable' : failure,
+        );
+      });
+      await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
+      await tester.pump();
+      expect(attempts, 1);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      final (count, message) = switch (failure) {
+        'recover' => (2, 'Установлена последняя версия'),
+        'update_unavailable' => (3, 'Сервис обновлений недоступен'),
+        'update_rate_limited' => (1, 'GitHub ограничил'),
+        'update_tls' => (1, 'защищённое соединение'),
+        _ => (1, 'проверить данные выпуска'),
+      };
+      expect(attempts, count);
+      expect(find.textContaining(message), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   test('legacy Android label keeps distinct peers and real names intact', () {
     final peer = api.Peer(
       id: 'p',
