@@ -29,6 +29,8 @@ class NetworkPeerList extends StatefulWidget {
     this.remoteProtocols = const {},
     this.table = false,
     this.mobile = false,
+    this.mobileMenu,
+    this.showRdp = false,
     this.fresh = true,
     this.probePing = probeOverlayPing,
   });
@@ -36,6 +38,8 @@ class NetworkPeerList extends StatefulWidget {
   final Future<String?> Function(String) probePing;
   final bool table;
   final bool mobile;
+  final bool showRdp;
+  final Widget Function(VoidCallback? files, VoidCallback? folders)? mobileMenu;
   final bool fresh;
   final PeerClient client;
   final Duration timeout;
@@ -317,6 +321,32 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     unawaited(_load(token));
   }
 
+  void _folders() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SharedFolders(
+          client: widget.client as SharedFolderClient,
+          status: widget.status,
+          timeout: widget.timeout,
+          peers: List.of(_peers),
+        ),
+      ),
+    );
+  }
+
+  void _files() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => FileTransfers(
+          client: widget.client as FileTransferClient,
+          status: widget.status,
+          timeout: widget.timeout,
+          peers: List.of(_peers),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final transports = {
@@ -326,37 +356,30 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!widget.table && widget.client is SharedFolderClient)
-          TextButton.icon(
-            icon: const Icon(Icons.folder_shared_outlined),
-            label: const Text('Общие папки'),
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => SharedFolders(
-                  client: widget.client as SharedFolderClient,
-                  status: widget.status,
-                  timeout: widget.timeout,
-                  peers: List.of(_peers),
-                ),
-              ),
+        if (widget.mobileMenu case final menu?)
+          menu(
+            _hasCurrentPeerList && widget.client is FileTransferClient
+                ? _files
+                : null,
+            _hasCurrentPeerList && widget.client is SharedFolderClient
+                ? _folders
+                : null,
+          )
+        else ...[
+          if (!widget.table && widget.client is SharedFolderClient)
+            TextButton.icon(
+              icon: const Icon(Icons.folder_shared_outlined),
+              label: const Text('Общие папки'),
+              onPressed: _folders,
             ),
-          ),
-        if (!widget.table && widget.client is FileTransferClient)
-          TextButton.icon(
-            icon: const Icon(Icons.folder_copy_outlined),
-            label: const Text('Передача файлов'),
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => FileTransfers(
-                  client: widget.client as FileTransferClient,
-                  status: widget.status,
-                  timeout: widget.timeout,
-                  peers: List.of(_peers),
-                ),
-              ),
+          if (!widget.table && widget.client is FileTransferClient)
+            TextButton.icon(
+              icon: const Icon(Icons.folder_copy_outlined),
+              label: const Text('Передача файлов'),
+              onPressed: _files,
             ),
-          ),
-        if (!widget.table)
+        ],
+        if (!widget.table && widget.mobileMenu == null)
           Text(
             'Устройства активной сети EndlessNet',
             style: Theme.of(context).textTheme.titleMedium,
@@ -408,6 +431,16 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               ],
             ),
           )
+        else if (widget.mobile && widget.showRdp)
+          for (final peer in _peers)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.desktop_windows_outlined),
+                title: Text(deviceName(peer)),
+                subtitle: Text(peer.overlayAddresses.join(', ')),
+                trailing: _remoteActions(peer),
+              ),
+            )
         else if (widget.mobile)
           for (final peer in _peers) _mobileCard(peer, transports[peer.id])
         else if (!widget.table)

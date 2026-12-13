@@ -1,5 +1,6 @@
 import 'package:endlessnet_client_ui/android_main.dart';
 import 'package:flutter/material.dart';
+import 'package:endlessnet_ui/endlessnet_ui.dart';
 import 'package:endlessnet_client_ui/dashboard/device_name.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/services.dart';
@@ -88,13 +89,17 @@ void main() {
       await tester.tap(find.text('Показать ещё'));
       await tester.pumpAndSettle();
       expect(find.text('Сервер'), findsOneWidget);
+      expect(find.byIcon(Icons.lock_outline), findsNothing);
       expect(find.text('Ноутбук'), findsOneWidget);
       confirmed = false;
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('Ноутбук'), findsNothing);
       expect(find.text('Сервер'), findsNothing);
-      expect(find.text('Передача файлов'), findsNothing);
+      expect(find.text('Передача файлов'), findsOneWidget);
+      expect(find.text('Общие папки'), findsOneWidget);
+      expect(find.text('RDP'), findsOneWidget);
+      expect(find.byIcon(Icons.lock_outline), findsNWidgets(2));
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -119,6 +124,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
     await tester.pumpAndSettle();
     expect(installs, isEmpty);
+    await tester.ensureVisible(find.text('Скачать и установить v0.22.0'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Скачать и установить v0.22.0'));
     await tester.pumpAndSettle();
     expect(installs, ['v0.22.0']);
@@ -153,6 +160,54 @@ void main() {
     expect(names, ['Телефон']);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('Offline phone shows the network controls in both brand themes', (
+    tester,
+  ) async {
+    const channel = MethodChannel('net.endlessnet/client');
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      if (call.method == 'status') return {'state': 'IDLE', 'registered': true};
+      return null;
+    });
+    for (final theme in [BrandTheme.light(), BrandTheme.dark()]) {
+      await tester.pumpWidget(
+        MaterialApp(theme: theme, home: const AndroidClient()),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BrandMark), findsOneWidget);
+      for (final label in [
+        'Устройства',
+        'RDP',
+        'Передача файлов',
+        'Общие папки',
+        'Управляемые настройки',
+        'Подключиться',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.textContaining('Direct или Relay'), findsOneWidget);
+      await tester.tap(find.text('RDP'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('выбрать компьютер'), findsOneWidget);
+      await tester.tap(find.text('Устройства'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(calls.toSet(), {'status', 'checkUpdate'});
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Android connection labels follow the native interface state', (
     tester,
   ) async {

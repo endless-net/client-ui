@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:grpc/grpc.dart' as grpc;
 
 import 'package:flutter/material.dart';
+import 'package:endlessnet_ui/endlessnet_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 
@@ -334,9 +335,28 @@ class _AndroidClientState extends State<AndroidClient> {
     if (mounted) await readStatus();
   }
 
+  int statusRequest = 0;
+  bool showRdp = false;
+
   Future<void> readStatus() async {
-    final result = await channel.invokeMapMethod<String, Object?>('status');
-    if (!mounted || result == null) return;
+    final request = ++statusRequest;
+    Map<String, Object?>? result;
+    try {
+      result = await channel.invokeMapMethod<String, Object?>('status');
+    } on PlatformException {
+      // A failed native poll cannot authorize the previous peer list.
+    }
+    if (!mounted || request != statusRequest) return;
+    if (result == null) {
+      client.detach();
+      epoch++;
+      setState(() {
+        snapshot = null;
+        status = 'ERROR';
+        loginReady = false;
+      });
+      return;
+    }
     final next = result['state'] as String;
     final nextRegistered = result['registered'] == true;
     final nextLoginReady = result['loginReady'] == true;
@@ -395,104 +415,299 @@ class _AndroidClientState extends State<AndroidClient> {
       _ =>
         registered ? 'Устройство зарегистрировано' : 'Добавьте это устройство',
     };
-    return Scaffold(
-      appBar: AppBar(title: const Text('EndlessNet')),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text(label, style: Theme.of(context).textTheme.titleLarge),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.system_update),
-            title: Text(version == null ? 'Обновления' : 'EndlessNet $version'),
-            subtitle: Text(updateHint ?? ''),
-            trailing: IconButton(
-              tooltip: 'Проверить обновления',
-              icon: const Icon(Icons.refresh),
-              onPressed: checking ? null : () => checkUpdate(),
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final ready = status == 'VPN_INTERFACE_READY';
+    final current = ready && registered ? snapshot : null;
+    Widget networkMenu(VoidCallback? files, VoidCallback? folders) {
+      final hint = switch ((registered, status, current != null)) {
+        (false, _, _) =>
+          'Добавьте устройство, чтобы пользоваться функциями сети.',
+        (_, 'VPN_CONNECTING', _) => 'Ожидаем подключения к сети.',
+        (_, 'VPN_INTERFACE_READY', false) =>
+          'Нет подтверждённых данных об устройствах. Повторяем запрос…',
+        (_, _, false) =>
+          showRdp
+              ? 'Подключитесь к EndlessNet, чтобы выбрать компьютер для RDP.'
+              : 'Подключитесь, чтобы увидеть устройства и открыть доступ к файлам.',
+        _ =>
+          showRdp
+              ? (client._remote == null
+                    ? 'RDP сейчас недоступен на этом устройстве.'
+                    : 'Нажмите значок справа от компьютера, чтобы проверить доступ к RDP.')
+              : null,
+      };
+      Widget tile(
+        String title,
+        IconData icon,
+        VoidCallback? tap, {
+        bool selected = false,
+      }) {
+        final color = selected ? scheme.primary : scheme.onSurface;
+        return Semantics(
+          button: true,
+          enabled: tap != null,
+          selected: selected,
+          child: Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            color: selected ? scheme.primaryContainer : scheme.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: selected ? scheme.primary : scheme.outlineVariant,
+              ),
+            ),
+            child: InkWell(
+              onTap: tap,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          icon,
+                          color: tap == null ? scheme.onSurfaceVariant : color,
+                        ),
+                        const Spacer(),
+                        if (tap == null)
+                          Icon(
+                            Icons.lock_outline,
+                            color: scheme.onSurfaceVariant,
+                            size: 16,
+                          )
+                        else if (selected)
+                          Icon(
+                            Icons.check_circle,
+                            color: scheme.primary,
+                            size: 18,
+                          )
+                        else
+                          Icon(
+                            Icons.chevron_right,
+                            color: scheme.onSurfaceVariant,
+                            size: 18,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      title,
+                      style: text.titleSmall?.copyWith(
+                        color: selected
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-          if (available != null)
-            OutlinedButton(
-              onPressed: checking ? null : () => checkUpdate(install: true),
-              child: Text('Скачать и установить $available'),
+        );
+      }
+
+      Widget pair(Widget left, Widget right) => IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: left),
+            const SizedBox(width: 10),
+            Expanded(child: right),
+          ],
+        ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          pair(
+            tile(
+              'Устройства',
+              Icons.devices_outlined,
+              () => setState(() => showRdp = false),
+              selected: !showRdp,
             ),
-          if (registered)
-            ListTile(
-              leading: const Icon(Icons.admin_panel_settings_outlined),
-              title: const Text('Управляемые настройки'),
-              onTap: () async {
-                await Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => ManagedSettingsScreen(
-                      client: client,
-                      profileId: '',
-                      instanceId: null,
-                      timeout: const Duration(seconds: 15),
-                    ),
+            tile(
+              'RDP',
+              Icons.desktop_windows_outlined,
+              () => setState(() => showRdp = true),
+              selected: showRdp,
+            ),
+          ),
+          const SizedBox(height: 10),
+          pair(
+            tile('Передача файлов', Icons.swap_horiz_rounded, files),
+            tile('Общие папки', Icons.folder_shared_outlined, folders),
+          ),
+          if (hint != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                hint,
+                style: text.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: const Padding(
+          padding: EdgeInsets.all(8),
+          child: BrandMark(size: 32),
+        ),
+        title: const Text('EndlessNet', overflow: TextOverflow.ellipsis),
+      ),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.shield_outlined, color: scheme.primary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              registered && !vpn && status != 'ERROR'
+                                  ? 'Туннель отключён'
+                                  : label,
+                              style: text.titleMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (registered && !vpn && status != 'ERROR')
+                        Text(label, style: text.bodyMedium),
+                      if (current != null)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.smartphone),
+                          title: Text(
+                            current.hostname == androidEnrollmentPlaceholder
+                                ? model
+                                : current.hostname,
+                          ),
+                          subtitle: Text(
+                            [
+                              'Это устройство',
+                              ...current.overlayAddresses,
+                              if (current.hostname ==
+                                  androidEnrollmentPlaceholder)
+                                'Имя при регистрации — ${current.hostname}',
+                            ].join(' · '),
+                          ),
+                        ),
+                      const SizedBox(height: 16),
+                      if (loginReady)
+                        FilledButton(
+                          onPressed: () => invoke('login'),
+                          child: const Text('Войти'),
+                        )
+                      else if (registered)
+                        FilledButton(
+                          onPressed: () =>
+                              invoke(vpn ? 'disconnect' : 'connect'),
+                          child: Text(vpn ? 'Отключиться' : 'Подключиться'),
+                        )
+                      else
+                        FilledButton(
+                          onPressed: busy ? null : enroll,
+                          child: const Text('Добавить устройство'),
+                        ),
+                    ],
                   ),
-                );
-                await channel.invokeMethod<void>('settingsClose');
-              },
-            ),
-          const SizedBox(height: 16),
-          if (loginReady)
-            FilledButton(
-              onPressed: () => invoke('login'),
-              child: const Text('Войти'),
-            )
-          else if (registered)
-            FilledButton(
-              onPressed: () => invoke(vpn ? 'disconnect' : 'connect'),
-              child: Text(vpn ? 'Отключиться' : 'Подключиться'),
-            )
-          else
-            FilledButton(
-              onPressed: busy ? null : enroll,
-              child: const Text('Добавить устройство'),
-            ),
-          if (status == 'VPN_INTERFACE_READY') ...[
-            const SizedBox(height: 16),
-            if (snapshot case final current?) ...[
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text('Сеть', style: text.titleLarge),
+              const SizedBox(height: 4),
+              if (current == null)
+                Text(
+                  'Клиент сам выбирает Direct или Relay.',
+                  style: text.bodySmall,
+                ),
+              const SizedBox(height: 12),
+              if (current == null)
+                networkMenu(null, null)
+              else
+                NetworkPeerList(
+                  key: ValueKey((
+                    current.activeProfileId,
+                    current.metadata.instanceId,
+                    current.agent.mapRevision,
+                  )),
+                  client: client,
+                  status: current,
+                  mobile: true,
+                  mobileMenu: networkMenu,
+                  showRdp: showRdp,
+                  remoteProtocols: client._remote == null
+                      ? const {}
+                      : const {
+                          api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+                        },
+                  timeout: const Duration(seconds: 12),
+                ),
+
+              const Divider(height: 28),
+              Text('Настройки приложения', style: text.titleMedium),
+
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.smartphone),
-                title: Text(
-                  current.hostname == androidEnrollmentPlaceholder
-                      ? model
-                      : current.hostname,
-                ),
-                subtitle: Text(
-                  [
-                    'Это устройство',
-                    ...current.overlayAddresses,
-                    if (current.hostname == androidEnrollmentPlaceholder)
-                      'Имя при регистрации — ${current.hostname}',
-                  ].join(' · '),
-                ),
-              ),
-              NetworkPeerList(
-                key: ValueKey((
-                  current.activeProfileId,
-                  current.metadata.instanceId,
-                  current.agent.mapRevision,
-                )),
-                client: client,
-                status: current,
-                mobile: true,
-                remoteProtocols: client._remote == null
-                    ? const {}
-                    : const {
-                        api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+                leading: const Icon(Icons.admin_panel_settings_outlined),
+                title: const Text('Управляемые настройки'),
+                onTap: !registered
+                    ? null
+                    : () async {
+                        await Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => ManagedSettingsScreen(
+                              client: client,
+                              profileId: '',
+                              instanceId: null,
+                              timeout: const Duration(seconds: 15),
+                            ),
+                          ),
+                        );
+                        await channel.invokeMethod<void>('settingsClose');
                       },
-                timeout: const Duration(seconds: 12),
               ),
-            ] else
-              const Text(
-                'Нет подтверждённых данных об устройствах. Повторяем запрос…',
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.system_update),
+                title: Text(
+                  version == null ? 'Обновления' : 'EndlessNet $version',
+                ),
+                subtitle: Text(updateHint ?? ''),
+                trailing: IconButton(
+                  tooltip: 'Проверить обновления',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: checking ? null : () => checkUpdate(),
+                ),
               ),
-          ],
-        ],
+              if (available != null)
+                OutlinedButton(
+                  onPressed: checking ? null : () => checkUpdate(install: true),
+                  child: Text('Скачать и установить $available'),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
