@@ -45,7 +45,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        MethodChannel(engine.dartExecutor.binaryMessenger, "net.endlessnet/client").setMethodCallHandler { call, result ->
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "net.endlessnet/client")
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "addDocument" -> documents.add(call.argument<String>("path"), call.argument<String>("destination"), result)
                 "pickDocument" -> documents.pick(result)
@@ -66,7 +67,9 @@ class MainActivity : FlutterActivity() {
                 }
                 "exchangeRoot" -> result.success(documents.base.path)
                 "checkUpdate" -> updates.checkRelease(result)
-                "installUpdate" -> updates.install(call.argument<String>("tag"), result)
+                "installUpdate" -> updates.install(call.argument<String>("tag"), result) { percent ->
+                    channel.invokeMethod("apkProgress", percent)
+                }
                 "settingsRpc" -> settings.call(call.argument<String>("method"), call.argument<ByteArray>("data"), result) { launch("settings") }
                 "settingsClose" -> {
                     synchronized(lock) { if (mode == "settings") process?.destroy() }

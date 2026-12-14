@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:endlessnet_client_ui/android_main.dart';
 import 'package:flutter/material.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
@@ -47,6 +49,65 @@ void main() {
     expect(find.text('Войти'), findsOneWidget);
   });
 
+  for (final outcome in ['installer', 'error', 'permission']) {
+    testWidgets('APK progress clears on $outcome', (tester) async {
+      const channel = MethodChannel('net.endlessnet/client');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final install = Completer<String>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'status') return {'state': 'IDLE'};
+        if (call.method == 'checkUpdate') {
+          return {'current': '0.23.1', 'tag': 'v0.23.3'};
+        }
+        if (call.method == 'installUpdate') return install.future;
+        return null;
+      });
+      Future<void> progress(int? percent) async {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('apkProgress', percent)),
+          null,
+        );
+        await tester.pump();
+      }
+
+      await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
+      await tester.pumpAndSettle();
+      final button = find.text('Скачать и установить v0.23.3');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+      expect(find.text('Подготовка загрузки…'), findsOneWidget);
+      final spinner = find.byType(CircularProgressIndicator);
+      final bar = find.byType(LinearProgressIndicator);
+      expect(spinner, findsOneWidget);
+      if (outcome != 'permission') {
+        await progress(42);
+        expect(find.text('Загрузка APK · 42 %'), findsOneWidget);
+        expect(tester.widget<LinearProgressIndicator>(bar).value, 0.42);
+        await tester.pump(const Duration(seconds: 1));
+        await progress(null);
+        expect(find.text('Проверка APK…'), findsOneWidget);
+        expect(spinner, findsOneWidget);
+        expect(bar, findsNothing);
+      }
+      if (outcome == 'error') {
+        install.completeError(PlatformException(code: 'update_failed'));
+      } else {
+        install.complete(outcome);
+      }
+      await tester.pumpAndSettle();
+      expect(spinner, findsNothing);
+      expect(bar, findsNothing);
+      final message = switch (outcome) {
+        'error' => 'Не удалось проверить или установить APK',
+        'permission' => 'Разрешите установку',
+        _ => 'Подтвердите установку',
+      };
+      expect(find.textContaining(message), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   for (final failure in [
     'recover',
     'update_unavailable',

@@ -85,7 +85,8 @@ internal class ApkUpdates(private val activity: Activity) {
         return Offer(tag, code, size, digest)
     }
 
-    private fun copy(input: InputStream, output: OutputStream, limit: Long): Long {
+    private fun copy(input: InputStream, output: OutputStream, limit: Long, onProgress: ((Int) -> Unit)? = null): Long {
+        var lastPercent = 0
         val buffer = ByteArray(65536)
         var count = 0L
         while (true) {
@@ -94,6 +95,13 @@ internal class ApkUpdates(private val activity: Activity) {
             count += n
             check(count <= limit && !activity.isDestroyed)
             output.write(buffer, 0, n)
+            if (onProgress != null) {
+                val percent = (count * 100 / limit).toInt()
+                if (percent > lastPercent) {
+                    lastPercent = percent
+                    onProgress(percent)
+                }
+            }
         }
     }
 
@@ -120,7 +128,12 @@ internal class ApkUpdates(private val activity: Activity) {
 
     private fun signer(info: PackageInfo) = checkNotNull(info.signingInfo).apkContentsSigners.single()
 
-    fun install(tag: String?, result: MethodChannel.Result) {
+    fun install(tag: String?, result: MethodChannel.Result, onProgress: (Int?) -> Unit) {
+        // A null percentage marks verification after the download.
+        fun report(percent: Int?) = activity.runOnUiThread {
+            if (!activity.isDestroyed) onProgress(percent)
+        }
+
         if (!pm.canRequestPackageInstalls()) {
             runCatching { activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
                 .fold({ result.success("permission") }, { result.error("permission", null, null) })
@@ -135,11 +148,13 @@ internal class ApkUpdates(private val activity: Activity) {
             try {
                 dir.listFiles()?.filter { it != file && it.name.endsWith(".apk") }?.forEach { it.delete() }
                 val sha = MessageDigest.getInstance("SHA-256")
+                report(0)
                 read("https://github.com/endless-net/client-ui/releases/download/$tag/$artifact") { input ->
                     java.security.DigestOutputStream(file.outputStream(), sha).use {
-                        check(copy(input, it, offer.size) == offer.size)
+                        check(copy(input, it, offer.size, ::report) == offer.size)
                     }
                 }
+                report(null)
                 check("sha256:" + sha.digest().joinToString("") { "%02x".format(it) } == offer.digest)
                 val info = checkNotNull(pm.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES))
                 check(info.packageName == packageName && info.longVersionCode == offer.code &&

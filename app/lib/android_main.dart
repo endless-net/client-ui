@@ -243,6 +243,19 @@ class _AndroidClientState extends State<AndroidClient> {
   String? version;
   String? updateHint;
   bool checking = false;
+  int? downloadPercent;
+
+  Future<void> _onUpdateProgress(MethodCall call) async {
+    if (call.method != 'apkProgress') throw MissingPluginException();
+    if (!mounted || !checking) return;
+    final percent = call.arguments as int?;
+    setState(() {
+      downloadPercent = percent;
+      updateHint = percent == null
+          ? 'Проверка APK…'
+          : 'Загрузка APK · $percent %';
+    });
+  }
 
   Future<Map<String, String?>?> _latestRelease() async {
     for (var attempt = 0; ; attempt++) {
@@ -260,12 +273,11 @@ class _AndroidClientState extends State<AndroidClient> {
     if (checking) return;
     setState(() {
       checking = true;
-      updateHint = install
-          ? 'Загрузка и проверка APK…'
-          : 'Проверяем обновления…';
+      updateHint = install ? 'Подготовка загрузки…' : 'Проверяем обновления…';
     });
     try {
       if (install) {
+        channel.setMethodCallHandler(_onUpdateProgress);
         final state = await channel.invokeMethod<String>('installUpdate', {
           'tag': available,
         });
@@ -294,7 +306,13 @@ class _AndroidClientState extends State<AndroidClient> {
       };
       available = null;
     } finally {
-      if (mounted) setState(() => checking = false);
+      if (mounted) {
+        if (install) channel.setMethodCallHandler(null);
+        setState(() {
+          checking = false;
+          downloadPercent = null;
+        });
+      }
     }
   }
 
@@ -414,6 +432,7 @@ class _AndroidClientState extends State<AndroidClient> {
 
   @override
   void dispose() {
+    channel.setMethodCallHandler(null);
     client.detach();
     timer.cancel();
     super.dispose();
@@ -715,10 +734,23 @@ class _AndroidClientState extends State<AndroidClient> {
                 title: Text(
                   version == null ? 'Обновления' : 'EndlessNet $version',
                 ),
-                subtitle: Text(updateHint ?? ''),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(updateHint ?? ''),
+                    if (downloadPercent != null)
+                      LinearProgressIndicator(value: downloadPercent! / 100),
+                  ],
+                ),
                 trailing: IconButton(
                   tooltip: 'Проверить обновления',
-                  icon: const Icon(Icons.refresh),
+                  icon: checking
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh),
                   onPressed: checking ? null : () => checkUpdate(),
                 ),
               ),
