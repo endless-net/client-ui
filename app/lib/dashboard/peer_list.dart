@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
+import 'package:endlessnet_ui/endlessnet_ui.dart';
 import 'package:flutter/material.dart';
 
 import '../client/call_failure.dart';
@@ -19,6 +20,15 @@ import '../connectivity/direct_attempt_details.dart';
 import 'overlay_ping.dart';
 import 'file_transfers.dart';
 import 'shared_folders.dart';
+
+enum _Presence {
+  online('Онлайн'),
+  offline('Офлайн'),
+  unknown('Неизвестно');
+
+  const _Presence(this.label);
+  final String label;
+}
 
 class NetworkPeerList extends StatefulWidget {
   const NetworkPeerList({
@@ -86,6 +96,47 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         previous.intent.desiredState == current.intent.desiredState &&
         previous.intent.updatedAt == current.intent.updatedAt &&
         previous.userDisconnected == current.userDisconnected;
+  }
+
+  _Presence _presence(api.Peer peer) {
+    if (!widget.fresh || !_hasCurrentPeerList) return _Presence.unknown;
+    return peer.selectionReasonKey == 'client.transport.no_endpoint'
+        ? _Presence.offline
+        : _Presence.online;
+  }
+
+  Widget _deviceTitle(BuildContext context, api.Peer peer) {
+    final presence = _presence(peer);
+    final theme = Theme.of(context);
+    final color = presence == _Presence.online
+        ? theme.extension<BrandColors>()?.success ?? theme.colorScheme.primary
+        : theme.colorScheme.onSurfaceVariant;
+    return Wrap(
+      spacing: 12,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(deviceName(peer)),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              switch (presence) {
+                _Presence.online => Icons.circle,
+                _Presence.offline => Icons.circle_outlined,
+                _Presence.unknown => Icons.help_outline,
+              },
+              size: 12,
+              color: color,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              presence.label,
+              style: theme.textTheme.labelLarge?.copyWith(color: color),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   RemoteMachineActions? _remoteActions(api.Peer peer) {
@@ -449,7 +500,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
                 leading: const Icon(Icons.devices_outlined),
-                title: Text(deviceName(peer)),
+                title: _deviceTitle(context, peer),
                 trailing: _remoteActions(peer),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -599,15 +650,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           ),
           onTap: toggle,
         ),
-        DataCell(
-          Text(
-            !_hasCurrentPeerList
-                ? 'Неизвестно'
-                : peer.selectionReasonKey == 'client.transport.no_endpoint'
-                ? 'Офлайн'
-                : 'Онлайн',
-          ),
-        ),
+        DataCell(Text(_presence(peer).label)),
         DataCell(
           Column(
             mainAxisAlignment: MainAxisAlignment.center,

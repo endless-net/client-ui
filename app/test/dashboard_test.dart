@@ -826,6 +826,56 @@ void main() {
       );
     },
   );
+  testWidgets('device cards show presence beside the matching name', (
+    tester,
+  ) async {
+    final client = _NetworkPeers();
+    client.extraPeers.add(
+      api.Peer(
+        id: 'offline',
+        hostname: 'Станция',
+        selectionReasonKey: 'client.transport.no_endpoint',
+      ),
+    );
+    Future<void> render({required bool fresh}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              client: client,
+              fresh: fresh,
+              timeout: const Duration(seconds: 1),
+              status: api.Status(
+                activeProfileId: 'active-profile',
+                metadata: client.metadata,
+                agent: api.AgentStatus(mapRevision: client.mapRevision),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await render(fresh: true);
+    for (final (name, label) in [
+      ('Ноутбук', 'Онлайн'),
+      ('Станция', 'Офлайн'),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, name),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
+    }
+    await render(fresh: false);
+    expect(find.text('Неизвестно'), findsNWidgets(2));
+    expect(find.text('Онлайн'), findsNothing);
+    expect(find.text('Офлайн'), findsNothing);
+  });
+
   for (final table in [false, true]) {
     testWidgets('devices load names, addresses and pages (table=$table)', (
       tester,
