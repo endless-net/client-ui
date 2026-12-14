@@ -7,6 +7,46 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Quota refusal clears browser action and offers explicit retry', (
+    tester,
+  ) async {
+    const channel = MethodChannel('net.endlessnet/client');
+    var denied = false;
+    var attempts = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      switch (call.method) {
+        case 'status':
+          return {
+            'state': denied ? 'QUOTA_EXHAUSTED' : 'AWAITING_LOGIN',
+            'loginReady': !denied,
+          };
+        case 'deviceName':
+          return 'Android';
+        case 'enroll':
+          attempts++;
+          denied = false;
+      }
+      return null;
+    });
+    await tester.pumpWidget(const MaterialApp(home: AndroidClient()));
+    await tester.pumpAndSettle();
+    expect(find.text('Войти'), findsOneWidget);
+    denied = true;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Достигнут лимит устройств'), findsOneWidget);
+    expect(find.text('Войти'), findsNothing);
+    expect(attempts, 0);
+    await tester.tap(find.text('Повторить регистрацию'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Продолжить'));
+    await tester.pumpAndSettle();
+    expect(attempts, 1);
+    expect(find.text('Войти'), findsOneWidget);
+  });
+
   for (final failure in [
     'recover',
     'update_unavailable',

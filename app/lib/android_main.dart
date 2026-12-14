@@ -428,6 +428,7 @@ class _AndroidClientState extends State<AndroidClient> {
       'VPN_CONNECTING' => 'Подключение…',
       'AWAITING_LOGIN' => 'Подтвердите вход в браузере',
       'ENROLLING' => 'Регистрация устройства…',
+      'QUOTA_EXHAUSTED' => 'Достигнут лимит устройств. Удалите ненужное устройство или увеличьте лимит, затем повторите регистрацию.',
       'ERROR' => 'Операцию не удалось завершить. Повторите попытку.',
       _ =>
         registered ? 'Устройство зарегистрировано' : 'Добавьте это устройство',
@@ -644,7 +645,11 @@ class _AndroidClientState extends State<AndroidClient> {
                       else
                         FilledButton(
                           onPressed: busy ? null : enroll,
-                          child: const Text('Добавить устройство'),
+                          child: Text(
+                            status == 'QUOTA_EXHAUSTED'
+                                ? 'Повторить регистрацию'
+                                : 'Добавить устройство',
+                          ),
                         ),
                     ],
                   ),

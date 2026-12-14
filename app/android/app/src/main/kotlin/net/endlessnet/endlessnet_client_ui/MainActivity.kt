@@ -139,6 +139,7 @@ class MainActivity : FlutterActivity() {
         }
         Thread {
             var child: java.lang.Process? = null
+            var enrollmentResult: String? = null
             try {
                 val vault = EnrollmentStorage(applicationContext)
                 val directory = File(noBackupFilesDir, "enrollment")
@@ -185,9 +186,17 @@ class MainActivity : FlutterActivity() {
                                 registered = true
                                 status = "REGISTERED"
                             }
-                            line.startsWith("ENROLLMENT_PHASE_AWAITING_LOGIN ") -> {
+                            line == "ENROLLMENT_PHASE_DENIED client.registration.quota_exhausted" -> {
+                                login = null
+                                enrollmentResult = "QUOTA_EXHAUSTED"
+                            }
+                            line.startsWith("ENROLLMENT_PHASE_AWAITING_LOGIN https://") -> {
                                 login = line.substringAfter(' ').substringBefore(' ')
                                 status = "AWAITING_LOGIN"
+                            }
+                            line.startsWith("ENROLLMENT_PHASE_") -> {
+                                login = null
+                                status = "ENROLLING"
                             }
                             line.startsWith("VPN_REGISTRATION_REQUIRED") -> {
                                 File(directory, "registered").delete()
@@ -215,6 +224,10 @@ class MainActivity : FlutterActivity() {
                     connection?.let { unbindService(it) }
                     connection = null
                     synchronized(lock) {
+                        if (mode == "enroll" && !registered && status != "ERROR") {
+                            login = null
+                            status = enrollmentResult ?: "ERROR"
+                        }
                         if (mode == "connect" && status != "ERROR") status = if (registered) "REGISTERED" else "IDLE"
                         process = null
                         disconnectRequested = false
@@ -229,7 +242,10 @@ class MainActivity : FlutterActivity() {
     // Process.destroy() can close the reader while the VPN worker is exiting.
     // Only an explicit disconnect for this worker makes that exit expected.
     private fun reportFailure() = synchronized(lock) {
-        if (!disconnectRequested) status = "ERROR"
+        if (!disconnectRequested) {
+            login = null
+            status = "ERROR"
+        }
     }
 
     private fun bindTunnel(payload: String) {
