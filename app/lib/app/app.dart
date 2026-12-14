@@ -33,7 +33,7 @@ import '../update/panel.dart';
 import '../mcp/protocol.dart';
 import '../mcp/recovery_log.dart';
 import '../mcp/windows_mcp.dart';
-import '../mcp/rdp_controller.dart';
+import '../mcp/remote_controller.dart';
 import 'launch_config.dart';
 import 'logs_screen.dart';
 import 'managed_settings_screen.dart';
@@ -74,8 +74,8 @@ class _MainAppState extends State<MainApp> {
   bool _updatesUnavailable = false;
   final _diagnostics = UiDiagnostics();
   WindowsMcp? _mcp;
-  RdpMcpController? _rdpMcp;
-  UiSession? _rdpSession;
+  RemoteMcpController? _remoteMcp;
+  UiSession? _remoteSession;
   String? _lastConnectivity;
   api.ConnectionPhase? _lastReportPhase;
   final _connectionIncidents = ConnectionIncidents();
@@ -101,7 +101,7 @@ class _MainAppState extends State<MainApp> {
       }
       _mcp = WindowsMcp(
         _invokeMcp,
-        onDisconnect: (active) => _rdpMcp?.revoke(active),
+        onDisconnect: (active) => _remoteMcp?.revoke(active),
       )..restore();
     }
     if (widget.openRecoveryLog case final open?) {
@@ -254,8 +254,8 @@ class _MainAppState extends State<MainApp> {
       return;
     }
     _reconnecting = true;
-    _rdpMcp?.dispose();
-    _rdpSession = null;
+    _remoteMcp?.dispose();
+    _remoteSession = null;
     _diagnostics.record('app', 'reconnecting');
     ++_epoch;
     setState(() {});
@@ -286,7 +286,7 @@ class _MainAppState extends State<MainApp> {
 
   Future<AppExitResponse> _shutdown() async {
     _closing = true;
-    _rdpMcp?.dispose();
+    _remoteMcp?.dispose();
     _retryTimer?.cancel();
     _mcp?.stop();
     ++_epoch;
@@ -314,7 +314,7 @@ class _MainAppState extends State<MainApp> {
 
   @override
   void dispose() {
-    _rdpMcp?.dispose();
+    _remoteMcp?.dispose();
     ++_epoch;
     _closing = true;
     _retryTimer?.cancel();
@@ -566,19 +566,23 @@ class _MainAppState extends State<MainApp> {
     }
     if (name == 'logs_read') return _diagnostics.read(arguments);
     if (!ready) return {'error': 'clientSessionUnavailable'};
-    if (name.startsWith('rdp_')) {
+    if (name.startsWith('rdp_') || name.startsWith('vnc_')) {
       final client = session.remoteClient;
       if (client == null ||
           ((name == 'rdp_prepare' || name == 'rdp_start') &&
               !session.connectivity.remoteProtocols.contains(
                 api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
               ))) {
-        return {'error': 'rdpUnavailable'};
+        return {
+          'error': name.startsWith('vnc_')
+              ? 'vncUnavailable'
+              : 'rdpUnavailable',
+        };
       }
-      if (_rdpSession != session) {
-        _rdpMcp?.dispose();
-        _rdpSession = session;
-        _rdpMcp = RdpMcpController(
+      if (_remoteSession != session) {
+        _remoteMcp?.dispose();
+        _remoteSession = session;
+        _remoteMcp = RemoteMcpController(
           client,
           session.peers,
           session.config.rpcTimeout,
@@ -589,9 +593,11 @@ class _MainAppState extends State<MainApp> {
               _session == session &&
               !session.closed,
           currentStatus: () => session.connectivity.snapshot,
+          available: (protocol) =>
+              session.connectivity.remoteProtocols.contains(protocol),
         );
       }
-      return _rdpMcp!.invoke(name, arguments, authorized);
+      return _remoteMcp!.invoke(name, arguments, authorized);
     }
     if (name == 'client_logs_read') {
       try {
@@ -672,7 +678,7 @@ class _MainAppState extends State<MainApp> {
                     'обновление статуса службы, подключение и отключение. '
                     'Также разрешены запуск RDP с TOTP и входом Windows, '
                     'получение изображения удалённого экрана и управление мышью и клавиатурой. '
-                    'Отзыв или замена разрешения останавливает RDP-сеансы MCP. '
+                    'Удалённая помощь VNC открывает текущий экран для просмотра или управления после TOTP и согласия на целевом компьютере. Отзыв или замена разрешения останавливает сеансы RDP и VNC через MCP. '
                     'Разрешение сохраняется после перезапуска Windows и действует '
                     'до отзыва или замены. Для работы MCP нужен открытый Client UI.',
                   ),

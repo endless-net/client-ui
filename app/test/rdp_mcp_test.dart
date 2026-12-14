@@ -5,8 +5,8 @@ import 'dart:typed_data';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/client/remote_access_client.dart';
 import 'package:endlessnet_client_ui/mcp/protocol.dart';
-import 'package:endlessnet_client_ui/mcp/rdp_controller.dart';
-import 'package:endlessnet_client_ui/mcp/rdp_tools.dart';
+import 'package:endlessnet_client_ui/mcp/remote_controller.dart';
+import 'package:endlessnet_client_ui/mcp/remote_tools.dart';
 import 'package:endlessnet_client_ui/remote_access/host_trust.dart';
 import 'package:endlessnet_client_ui/remote_access/rdp_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -83,20 +83,24 @@ class _Rpc implements RemoteAccessRequests {
   Completer<api.RemoteAccessSnapshot>? closeGate;
   bool loseActivationReply = false;
   bool rejectTotp = false;
+  int until = 2000000000;
   final replies = StreamController<api.OpenRemoteAccessStreamResponse>();
   StreamSubscription<api.OpenRemoteAccessStreamRequest>? subscription;
   final outgoing = <api.OpenRemoteAccessStreamRequest>[];
   api.RemoteAccessSnapshot stateFor(api.RemoteAccessPhase phase) =>
       api.RemoteAccessSnapshot(
-        attemptId: view!.attemptId,
-        target: target,
-        sessionId:
-            phase == api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP
-            ? ''
-            : 'session',
-        targetServerName: 'target.example',
-        phase: phase,
-      );
+          attemptId: view!.attemptId,
+          target: target,
+          sessionId:
+              phase ==
+                  api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP
+              ? ''
+              : 'session',
+          targetServerName: 'target.example',
+          phase: phase,
+        )
+        ..ensureAccessUntil().seconds =
+            api.RemoteAccessSnapshot().accessUntil.seconds + until;
   void emit(api.RemoteAccessPhase phase) {
     snapshot = stateFor(phase);
     replies.add(api.OpenRemoteAccessStreamResponse(state: snapshot));
@@ -216,7 +220,7 @@ void main() {
   late _Client client;
   late _Engine engine;
   late _Pins pins;
-  late RdpMcpController controller;
+  late RemoteMcpController controller;
   late bool allowed;
   late bool Function() owner;
   late Json attempt;
@@ -248,7 +252,7 @@ void main() {
     pins = _Pins();
     allowed = true;
     owner = () => allowed;
-    controller = RdpMcpController(
+    controller = RemoteMcpController(
       client,
       null,
       const Duration(seconds: 1),
@@ -288,10 +292,13 @@ void main() {
         ('rdp_key', {'attemptId': 'a', 'scanCode': 256}),
         ('rdp_screenshot', {'attemptId': 'a', 'profile': 'other'}),
       ]) {
-        expect(validRdpArguments(name, args), isFalse, reason: name);
+        expect(validRemoteArguments(name, args), isFalse, reason: name);
       }
       expect(
-        validRdpArguments('rdp_text', {'attemptId': 'a', 'text': 'Привет 😀'}),
+        validRemoteArguments('rdp_text', {
+          'attemptId': 'a',
+          'text': 'Привет 😀',
+        }),
         isTrue,
       );
     },
@@ -529,43 +536,216 @@ void main() {
     },
   );
 
-  test('MCP returns screenshot as image content and keeps binary data out of structured metadata', () async {
-    final mcp = UiMcpSession(
-      (_, _) async => {
-        'width': 2,
-        'image': <String, Object?>{
+  test('VNC schemas require exact mode and TOTP without login or port', () {
+    expect(remoteTools.keys.where((n) => n.startsWith('vnc_')), hasLength(9));
+    expect(
+      validRemoteArguments('vnc_prepare', {'nodeId': 'target', 'mode': 'view'}),
+      isTrue,
+    );
+    expect(
+      validRemoteArguments('vnc_start', {'attemptId': 'id', 'totp': '123456'}),
+      isTrue,
+    );
+    for (final (name, args) in <(String, Json)>[
+      ('vnc_start', {'attemptId': 'id', 'totp': '123456', 'password': 'x'}),
+      ('vnc_start', {'attemptId': 'id', 'totp': '12345'}),
+      ('vnc_prepare', {'nodeId': 'target', 'mode': 'admin'}),
+      ('vnc_prepare', {'nodeId': 'target', 'mode': 'view', 'port': 0}),
+      ('vnc_pointer', {'attemptId': 'id', 'x': 0, 'y': 0, 'action': 'scroll'}),
+      ('vnc_text', {'attemptId': 'id', 'text': 'x' * 49}),
+      ('vnc_key', {'attemptId': 'id', 'scanCode': 1}),
+    ]) {
+      expect(validRemoteArguments(name, args), isFalse);
+    }
+  });
+
+  test('expired VNC authorization cannot open a stream', () async {
+    client.rpc.target
+      ..port = 0
+      ..protocol = api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW;
+    client.rpc.until = 1;
+    attempt = await call('vnc_prepare', {'nodeId': 'target', 'mode': 'view'});
+    expect(
+      (await call('vnc_start', {
+        'attemptId': attempt['attemptId'],
+        'totp': '123456',
+      }))['error'],
+      'authorizationAbsent',
+    );
+    expect(client.rpc.calls, isNot(contains('open')));
+    expect(client.rpc.calls, contains('close'));
+  });
+  for (final control in [false, true]) {
+    test(
+      'VNC consent, channel binding, frame and input control=$control',
+      () async {
+        final rpc = client.rpc;
+        final mode = control ? 'control' : 'view';
+        rpc.target
+          ..port = 0
+          ..protocol = control
+              ? api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL
+              : api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW;
+        final targets = await call('vnc_targets', {'nodeId': 'target'});
+        expect((targets['targets'] as List).single['mode'], mode);
+        expect(
+          (await call('vnc_prepare', {
+            'nodeId': 'target',
+            'mode': control ? 'view' : 'control',
+          }))['error'],
+          'vncNotAllowed',
+        );
+        attempt = await call('vnc_prepare', {'nodeId': 'target', 'mode': mode});
+        expect(attempt['mode'], mode);
+        final id = {'attemptId': attempt['attemptId']};
+        expect((await call('rdp_state'))['error'], 'attemptUnavailable');
+        expect(
+          (await controller.invoke('vnc_state', id, () => true))['error'],
+          'attemptUnavailable',
+        );
+        final launch = {...id, 'totp': '123456'};
+        expect((await call('vnc_start', launch))['error'], isNull);
+        expect(
+          (await call('vnc_start', launch))['error'],
+          'newAttemptRequired',
+        );
+        rpc.emit(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_CONSENT);
+        await tick();
+        expect((await call('vnc_screenshot'))['error'], 'desktopNotActive');
+        expect(
+          (await call('vnc_key', {...id, 'keysym': 65}))['error'],
+          'desktopNotActive',
+        );
+        rpc.emit(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE);
+        rpc.replies.add(
+          api.OpenRemoteAccessStreamResponse(
+            data: [
+              ...'RFB 003.008\n'.codeUnits,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              1,
+              ...List.filled(20, 0),
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              2,
+              3,
+              0,
+              4,
+              5,
+              6,
+              0,
+            ],
+          ),
+        );
+        Json shot = {};
+        for (var i = 0; i < 30; i++) {
+          await tick(10);
+          shot = await call('vnc_screenshot');
+          if (shot['image'] != null) break;
+        }
+        expect(shot['width'], 2, reason: shot.toString());
+        expect((shot['image'] as Json)['data'], startsWith('iVBOR'));
+        final before = rpc.outgoing.length;
+        for (final (name, args) in <(String, Json)>[
+          ('vnc_pointer', {'x': 1, 'y': 0, 'action': 'click'}),
+          ('vnc_key', {'keysym': 0xff0d}),
+          ('vnc_text', {'text': 'Я😀'}),
+        ]) {
+          final result = await call(name, {...id, ...args});
+          if (control) {
+            expect(result['sent'], true);
+          } else {
+            expect(result['error'], 'viewOnly');
+          }
+        }
+        await tick();
+        final sent = rpc.outgoing.skip(before).map((f) => f.data).toList();
+        if (control) {
+          expect(sent, hasLength(8));
+          expect(sent.first, [5, 1, 0, 1, 0, 0]);
+          expect(sent[4], [4, 1, 0, 0, 1, 0, 4, 47]);
+          expect(sent[6], [4, 1, 0, 0, 1, 1, 246, 0]);
+          controller.revoke(owner);
+        } else {
+          expect(sent, isEmpty);
+          expect((await call('vnc_close'))['closeRequested'], true);
+        }
+        expect((await call('vnc_screenshot'))['error'], 'attemptClosed');
+        expect(
+          (await call('vnc_key', {...id, 'keysym': 65}))['error'],
+          'attemptClosed',
+        );
+        expect(rpc.calls, contains('close'));
+      },
+    );
+  }
+  for (final tool in ['rdp_screenshot', 'vnc_screenshot']) {
+    test(
+      '$tool returns screenshot as image content and keeps binary data out of structured metadata',
+      () async {
+        final mcp = UiMcpSession(
+          (_, _) async => {
+            'width': 2,
+            'image': <String, Object?>{
+              'type': 'image',
+              'mimeType': 'image/png',
+              'data': 'cG5n',
+            },
+          },
+        );
+        await mcp.handle({
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'initialize',
+          'params': <String, Object?>{
+            'protocolVersion': '2025-11-25',
+            'capabilities': <String, Object?>{},
+            'clientInfo': <String, Object?>{},
+          },
+        });
+        await mcp.handle({
+          'jsonrpc': '2.0',
+          'method': 'notifications/initialized',
+        });
+        final response = await mcp.handle({
+          'jsonrpc': '2.0',
+          'id': 2,
+          'method': 'tools/call',
+          'params': <String, Object?>{
+            'name': tool,
+            'arguments': <String, Object?>{'attemptId': 'a'},
+          },
+        });
+        final result = response!['result'] as Json;
+        expect((result['content'] as List).last, {
           'type': 'image',
           'mimeType': 'image/png',
           'data': 'cG5n',
-        },
+        });
+        expect(result['structuredContent'], {'width': 2});
       },
     );
-    await mcp.handle({
-      'jsonrpc': '2.0',
-      'id': 1,
-      'method': 'initialize',
-      'params': <String, Object?>{
-        'protocolVersion': '2025-11-25',
-        'capabilities': <String, Object?>{},
-        'clientInfo': <String, Object?>{},
-      },
-    });
-    await mcp.handle({'jsonrpc': '2.0', 'method': 'notifications/initialized'});
-    final response = await mcp.handle({
-      'jsonrpc': '2.0',
-      'id': 2,
-      'method': 'tools/call',
-      'params': <String, Object?>{
-        'name': 'rdp_screenshot',
-        'arguments': <String, Object?>{'attemptId': 'a'},
-      },
-    });
-    final result = response!['result'] as Json;
-    expect((result['content'] as List).last, {
-      'type': 'image',
-      'mimeType': 'image/png',
-      'data': 'cG5n',
-    });
-    expect(result['structuredContent'], {'width': 2});
-  });
+  }
 }

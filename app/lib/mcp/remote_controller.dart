@@ -10,12 +10,19 @@ import '../remote_access/host_trust.dart';
 import '../remote_access/rdp_desktop.dart';
 import '../remote_access/rdp_engine.dart';
 import '../remote_access/view_channel.dart';
+import '../remote_access/rfb_viewer.dart';
 import 'protocol.dart' show Json;
+
+String? _mode(api.RemoteAccessTarget t) => switch (t.protocol) {
+  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL => 'control',
+  api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW => 'view',
+  _ => null,
+};
 
 /// One controller per live UI service connection. Attempts are private to the
 /// creating MCP pipe lifecycle, not merely to a caller-supplied attempt ID.
-final class RdpMcpController {
-  RdpMcpController(
+final class RemoteMcpController {
+  RemoteMcpController(
     this.client,
     this.peers,
     this.timeout, {
@@ -23,9 +30,11 @@ final class RdpMcpController {
     RdpEngine Function(String, int)? engine,
     this.admitted,
     this.currentStatus,
+    this.available,
   }) : pins = pins ?? WindowsRemotePins(),
        engine = engine ?? WindowsRdpEngine.new;
 
+  final bool Function(api.RemoteAccessProtocol)? available;
   final RemoteAccessClient client;
   final PeerClient? peers;
   final Duration timeout;
@@ -62,6 +71,7 @@ final class RdpMcpController {
     Json args,
     bool Function() authorized,
   ) async {
+    final vnc = name.startsWith('vnc_');
     if (!live(authorized)) return {'error': 'accessRevoked'};
     try {
       final status = await client.status(timeout);
@@ -73,27 +83,29 @@ final class RdpMcpController {
           status.network.id.isEmpty) {
         return {'error': 'profileUnavailable'};
       }
-      if (name == 'rdp_targets') {
-        return await _targets(args, status, authorized);
+      if (name == 'rdp_targets' || name == 'vnc_targets') {
+        return await _targets(args, status, authorized, vnc);
       }
-      if (name == 'rdp_prepare') {
-        return await _prepare(args, status, authorized);
+      if (name == 'rdp_prepare' || name == 'vnc_prepare') {
+        return await _prepare(args, status, authorized, vnc);
       }
       final a = _attempts[args['attemptId']];
-      if (a == null || !identical(a.authorized, authorized)) {
+      if (a == null || a.vnc != vnc || !identical(a.authorized, authorized)) {
         return {'error': 'attemptUnavailable'};
       }
       if (!a.matches(status)) {
         a.stop();
         return {'error': 'profileChanged'};
       }
-      if (name == 'rdp_state') {
+      if (name == 'rdp_state' || name == 'vnc_state') {
         a.update(await client.remoteAccess.state(a.view, timeout));
         return a.current ? a.state() : {'error': 'accessRevoked'};
       }
-      if (name == 'rdp_close') return await a.close();
+      if (name == 'rdp_close' || name == 'vnc_close') return await a.close();
       if (!a.current || a.stopped) return {'error': 'attemptClosed'};
-      if (name == 'rdp_start') return await _start(a, args);
+      if (name == 'rdp_start' || name == 'vnc_start') {
+        return await _start(a, args);
+      }
       if (name == 'rdp_trust') {
         final pending = a.trust;
         if (pending == null ||
@@ -108,16 +120,20 @@ final class RdpMcpController {
       if (a.snapshot.phase !=
               api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE ||
           a.channel?.closed != false ||
-          a.desktop?.active != true) {
+          (vnc ? a.viewer?.isClosed != false : a.desktop?.active != true)) {
         return {'error': 'desktopNotActive', ...a.state()};
       }
-      final desktop = a.desktop!;
-      if (name == 'rdp_screenshot') {
-        final image = desktop.image?.clone();
+      if (name == 'rdp_screenshot' || name == 'vnc_screenshot') {
+        final image = a.image?.clone();
         if (image == null) return {'error': 'frameUnavailable'};
         try {
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          if (!a.current || a.stopped || desktop.image == null) {
+          if (!a.current ||
+              a.stopped ||
+              a.image == null ||
+              a.channel!.closed ||
+              a.snapshot.phase !=
+                  api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE) {
             return {'error': 'attemptClosed'};
           }
           if (bytes == null || bytes.lengthInBytes > 5 * 1024 * 1024) {
@@ -142,6 +158,8 @@ final class RdpMcpController {
           image.dispose();
         }
       }
+      if (vnc) return a.input(name, args);
+      final desktop = a.desktop!;
       if (name == 'rdp_pointer') {
         final frame = desktop.image;
         final x = args['x'] as int, y = args['y'] as int;
@@ -190,6 +208,8 @@ final class RdpMcpController {
       return {
         'error': remoteEnrollmentRequired(error)
             ? 'totpEnrollmentRequired'
+            : vnc
+            ? 'vncOperationFailed'
             : 'rdpOperationFailed',
       };
     }
@@ -199,6 +219,7 @@ final class RdpMcpController {
     Json args,
     api.Status s,
     bool Function() authorized,
+    bool vnc,
   ) async {
     final node = args['nodeId'] as String?;
     final token = args['pageToken'] as String? ?? '';
@@ -240,7 +261,7 @@ final class RdpMcpController {
       return {'error': 'accessRevoked'};
     }
     final targets = page.options
-        .where((t) => _validTarget(t, s, node))
+        .where((t) => _validTarget(t, s, node, vnc))
         .toList();
     if (page.options.any(
       (t) =>
@@ -257,25 +278,35 @@ final class RdpMcpController {
             'nodeId': t.nodeId,
             'accountId': t.accountId,
             'networkId': t.networkId,
-            'port': t.port,
+            if (vnc) 'mode': _mode(t) else 'port': t.port,
           },
       ],
       'nextPageToken': page.nextPageToken,
     };
   }
 
-  bool _validTarget(api.RemoteAccessTarget t, api.Status s, String node) =>
+  bool _validTarget(
+    api.RemoteAccessTarget t,
+    api.Status s,
+    String node,
+    bool vnc,
+  ) =>
       t.nodeId == node &&
       t.accountId == s.accountId &&
       t.networkId == s.network.id &&
-      t.protocol == api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP &&
-      t.port > 0 &&
-      t.port <= 65535;
+      (vnc
+          ? _mode(t) != null &&
+                t.port == 0 &&
+                (available?.call(t.protocol) ?? true)
+          : t.protocol == api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP &&
+                t.port > 0 &&
+                t.port <= 65535);
 
   Future<Json> _prepare(
     Json args,
     api.Status s,
     bool Function() authorized,
+    bool vnc,
   ) async {
     // At most eight live attempts, matching the existing MCP request window.
     _attempts.removeWhere((_, a) {
@@ -301,13 +332,18 @@ final class RdpMcpController {
         return {'error': 'accessRevoked'};
       }
       for (final option in page.options) {
-        if (_validTarget(option, s, node) && option.port == args['port']) {
+        if (_validTarget(option, s, node, vnc) &&
+            (vnc
+                ? _mode(option) == args['mode']
+                : option.port == args['port'])) {
           target = option;
         }
       }
       cursor = page.nextPageToken;
     } while (cursor.isNotEmpty);
-    if (target == null) return {'error': 'rdpNotAllowed'};
+    if (target == null) {
+      return {'error': vnc ? 'vncNotAllowed' : 'rdpNotAllowed'};
+    }
     if (_attempts.length >= 8) return {'error': 'closeExistingAttempt'};
     final a = _Attempt(this, s, target, authorized);
     _attempts[a.view.attemptId] = a;
@@ -344,9 +380,13 @@ final class RdpMcpController {
             api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP) {
       return {'error': 'newAttemptRequired'};
     }
-    final user = args['username'] as String;
-    var password = args['password'] as String;
-    if (!validLocalLogin(user, password)) {
+    if (available?.call(a.target.protocol) == false) {
+      a.stop();
+      return {'error': a.vnc ? 'vncUnavailable' : 'rdpUnavailable'};
+    }
+    final user = a.vnc ? '' : args['username'] as String;
+    var password = a.vnc ? '' : args['password'] as String;
+    if (!a.vnc && !validLocalLogin(user, password)) {
       return {'error': 'localWindowsLoginRequired'};
     }
     a.starting = a.started = true;
@@ -374,6 +414,16 @@ final class RdpMcpController {
         a.stop();
         return {'error': 'authorizationAbsent'};
       }
+      if (a.vnc) {
+        final until = issued.accessUntil.toDateTime();
+        final remaining = until.difference(DateTime.now());
+        if (!issued.hasAccessUntil() || remaining <= Duration.zero) {
+          a.stop();
+          return {'error': 'authorizationAbsent'};
+        }
+        a.until = until;
+        a._expiry = Timer(remaining, a.stop);
+      }
       a.password = password;
       password = '';
       final channel = a.channel = ViewChannel(
@@ -384,6 +434,14 @@ final class RdpMcpController {
           a.update(snapshot);
           if (!a.current || a.stopped) {
             a.stop();
+            return;
+          }
+          if (a.vnc) {
+            if (snapshot.phase ==
+                    api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_ACTIVE &&
+                a.viewer == null) {
+              unawaited(a.watch());
+            }
             return;
           }
           if (snapshot.phase ==
@@ -459,7 +517,7 @@ final class _Attempt {
       if (!current) stop();
     });
   }
-  final RdpMcpController owner;
+  final RemoteMcpController owner;
   final api.Status origin;
   final api.RemoteAccessTarget target;
   final bool Function() authorized;
@@ -468,14 +526,104 @@ final class _Attempt {
   Future<api.RemoteAccessSnapshot>? preparing;
   ViewChannel? channel;
   RdpDesktop? desktop;
+  bool get vnc => _mode(target) != null;
+  RfbViewer? viewer;
+  ui.Image? frame;
+  ui.Image? get image => vnc ? frame : desktop?.image;
+  int buttons = 0;
+
+  Future<void> watch() async {
+    final attached = channel!;
+    final rfb = viewer = RfbViewer(
+      attached.input,
+      attached.write,
+      control: _mode(target) == 'control',
+    );
+    try {
+      await rfb.run((width, height, pixels) async {
+        final decoded = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          pixels,
+          width,
+          height,
+          ui.PixelFormat.bgra8888,
+          decoded.complete,
+        );
+        final next = await decoded.future;
+        if (!current || stopped || rfb.isClosed) {
+          next.dispose();
+          return;
+        }
+        frame?.dispose();
+        frame = next;
+      });
+    } catch (_) {
+      // Malformed or interrupted RFB closes only this attempt.
+    } finally {
+      stop();
+    }
+  }
+
+  Json input(String name, Json args) {
+    final rfb = viewer!;
+    if (!rfb.control) return {'error': 'viewOnly'};
+    final screen = frame;
+    if (screen == null) return {'error': 'frameUnavailable'};
+    final action = args['action'];
+    switch (name) {
+      case 'vnc_pointer':
+        final x = args['x'] as int, y = args['y'] as int;
+        if (x >= screen.width || y >= screen.height) {
+          return {'error': 'coordinatesOutsideDesktop'};
+        }
+        final bit = switch (args['button']) {
+          'middle' => 2,
+          'right' => 4,
+          _ => 1,
+        };
+        if (action == 'click' || action == 'down') {
+          buttons |= bit;
+          rfb.pointer(x, y, buttons);
+        }
+        if (action == 'click' || action == 'up') buttons &= ~bit;
+        if (action == 'scroll') {
+          rfb.pointer(x, y, buttons | ((args['delta'] as int) > 0 ? 8 : 16));
+        }
+        if (action != 'down') rfb.pointer(x, y, buttons);
+      case 'vnc_key':
+        final key = args['keysym'] as int;
+        if (action != 'up') rfb.key(key, down: true);
+        if (action != 'down') rfb.key(key, down: false);
+      case 'vnc_text':
+        for (final rune in (args['text'] as String).runes) {
+          final key = switch (rune) {
+            10 || 13 => 0xff0d,
+            9 => 0xff09,
+            _ => rune <= 255 ? rune : 0x01000000 | rune,
+          };
+          rfb.key(key, down: true);
+          rfb.key(key, down: false);
+        }
+      default:
+        return {'error': 'unknownTool'};
+    }
+    return stopped || rfb.isClosed || channel!.closed
+        ? {'error': 'inputStopped'}
+        : {'sent': true, 'attemptId': view.attemptId};
+  }
+
   Completer<bool>? trust;
   String? fingerprint;
   String password = '';
   bool stopped = false, started = false, starting = false;
-  Timer? _timer;
+  Timer? _timer, _expiry;
+  DateTime? until;
   Future<Json>? _closing;
   bool get current {
     if (!owner.live(authorized)) return false;
+    if (!stopped && until != null && !DateTime.now().isBefore(until!)) {
+      return false;
+    }
     if (owner.currentStatus == null) return true;
     final status = owner.currentStatus!.call();
     return status != null && matches(status);
@@ -506,7 +654,7 @@ final class _Attempt {
     'attemptId': view.attemptId,
     'sessionId': snapshot.sessionId,
     'nodeId': target.nodeId,
-    'port': target.port,
+    if (vnc) 'mode': _mode(target) else 'port': target.port,
     'phase': snapshot.phase.name,
     'reason': snapshot.reason.name,
     'localStopped': stopped,
@@ -519,14 +667,6 @@ final class _Attempt {
   };
   void stop() {
     if (stopped) return;
-    stopped = true;
-    _timer?.cancel();
-    password = '';
-    if (trust case final pending? when !pending.isCompleted) {
-      pending.complete(false);
-    }
-    trust = null;
-    desktop?.stop();
     // requestRemoteClose stops transport queues synchronously before its await.
     unawaited(close());
   }
@@ -535,12 +675,16 @@ final class _Attempt {
   Future<Json> _close() async {
     stopped = true;
     _timer?.cancel();
+    _expiry?.cancel();
     password = '';
     if (trust case final pending? when !pending.isCompleted) {
       pending.complete(false);
     }
     trust = null;
     desktop?.stop();
+    unawaited(viewer?.close());
+    frame?.dispose();
+    frame = null;
     try {
       final result = await requestRemoteClose(
         owner.client.remoteAccess,

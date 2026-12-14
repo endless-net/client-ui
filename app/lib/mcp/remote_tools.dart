@@ -1,6 +1,15 @@
 import 'protocol.dart' show Json;
 
-const rdpTools = {
+const remoteTools = {
+  'vnc_targets': 'List peers or allowed Windows assistance modes for nodeId. Follow nextPageToken.',
+  'vnc_prepare': 'Prepare assistance on the current Windows screen. Choose view or control explicitly. Returns attemptId.',
+  'vnc_start': 'Submit fresh personal TOTP once. Wait for consent at the target. Poll vnc_state.',
+  'vnc_state': 'Read phase, mode, expiry and local stop status of this MCP-owned assistance attempt.',
+  'vnc_screenshot': 'Read the active, consented current screen as PNG. Coordinates are image pixels.',
+  'vnc_pointer': 'Control only. Move, click, press, release or scroll one notch (positive delta up) in image pixels.',
+  'vnc_key': 'Control only. Tap or press/release an RFB keysym, e.g. 65293 for Enter. Release held modifiers.',
+  'vnc_text': 'Control only. Type up to 48 UTF-16 units of Unicode without clipboard access.',
+  'vnc_close': 'Stop assistance locally and request closure. Poll vnc_state if unconfirmed.',
   'rdp_targets': 'List peers in the active profile, or allowed RDP options for nodeId. Follow nextPageToken.',
   'rdp_prepare': 'Prepare RDP to an allowed nodeId and port. Returns attemptId awaiting a fresh personal TOTP.',
   'rdp_start': 'Submit TOTP and start one prepared attempt with local Windows username/password. Never retries login. Poll rdp_state.',
@@ -18,12 +27,35 @@ const _attempt = {'attemptId': _id};
 const _port = {'type': 'integer', 'minimum': 1, 'maximum': 65535};
 const _coordinate = {'type': 'integer', 'minimum': 0, 'maximum': 65535};
 
-Json rdpSchema(String name) => {
+Json remoteSchema(String name) => {
   'type': 'object',
   'properties': switch (name) {
-    'rdp_targets' => {
+    'vnc_targets' || 'rdp_targets' => {
       'nodeId': _id,
       'pageToken': {'type': 'string', 'maxLength': 512},
+    },
+    'vnc_prepare' => {
+      'nodeId': _id,
+      'mode': {
+        'type': 'string',
+        'enum': ['view', 'control'],
+      },
+    },
+    'vnc_start' => {
+      ..._attempt,
+      'totp': {'type': 'string', 'pattern': r'^[0-9]{6}$'},
+    },
+    'vnc_text' => {
+      ..._attempt,
+      'text': {'type': 'string', 'minLength': 1, 'maxLength': 48},
+    },
+    'vnc_key' => {
+      ..._attempt,
+      'keysym': {'type': 'integer', 'minimum': 1, 'maximum': 0x0110ffff},
+      'action': {
+        'type': 'string',
+        'enum': ['tap', 'down', 'up'],
+      },
     },
     'rdp_prepare' => {'nodeId': _id, 'port': _port},
     'rdp_start' => {
@@ -36,7 +68,7 @@ Json rdpSchema(String name) => {
       ..._attempt,
       'fingerprint': {'type': 'string', 'pattern': r'^[0-9a-f]{64}$'},
     },
-    'rdp_pointer' => {
+    'vnc_pointer' || 'rdp_pointer' => {
       ..._attempt,
       'x': _coordinate,
       'y': _coordinate,
@@ -66,11 +98,15 @@ Json rdpSchema(String name) => {
     _ => _attempt,
   },
   'required': switch (name) {
-    'rdp_targets' => <String>[],
+    'vnc_targets' || 'rdp_targets' => <String>[],
+    'vnc_prepare' => ['nodeId', 'mode'],
+    'vnc_start' => ['attemptId', 'totp'],
+    'vnc_key' => ['attemptId', 'keysym'],
+    'vnc_text' => ['attemptId', 'text'],
     'rdp_prepare' => ['nodeId', 'port'],
     'rdp_start' => ['attemptId', 'totp', 'username', 'password'],
     'rdp_trust' => ['attemptId', 'fingerprint'],
-    'rdp_pointer' => ['attemptId', 'x', 'y', 'action'],
+    'vnc_pointer' || 'rdp_pointer' => ['attemptId', 'x', 'y', 'action'],
     'rdp_key' => ['attemptId', 'scanCode'],
     'rdp_text' => ['attemptId', 'text'],
     _ => ['attemptId'],
@@ -78,8 +114,8 @@ Json rdpSchema(String name) => {
   'additionalProperties': false,
 };
 
-bool validRdpArguments(String name, Json args) {
-  final schema = rdpSchema(name);
+bool validRemoteArguments(String name, Json args) {
+  final schema = remoteSchema(name);
   final properties = schema['properties'] as Map;
   if (!(schema['required'] as List).every(args.containsKey)) return false;
   for (final entry in args.entries) {
@@ -110,7 +146,7 @@ bool validRdpArguments(String name, Json args) {
       if (!values.contains(value)) return false;
     }
   }
-  if (name == 'rdp_pointer') {
+  if (name == 'rdp_pointer' || name == 'vnc_pointer') {
     if (args['action'] == 'scroll') {
       return args['delta'] is int &&
           args['delta'] != 0 &&

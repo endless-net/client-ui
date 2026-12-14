@@ -8,7 +8,7 @@ import '../client/correlation_journal.dart';
 import '../client/windows_pipe_config.dart';
 
 import 'recovery_log.dart';
-import 'rdp_tools.dart';
+import 'remote_tools.dart';
 
 typedef Json = Map<String, Object?>;
 typedef InvokeTool = Future<Json> Function(String name, Json arguments);
@@ -22,7 +22,7 @@ const _tools = {
   'connectivity_refresh': 'Refresh status through the app’s local Client API.',
   'connectivity_connect': 'Request Connect through the open app.',
   'connectivity_disconnect': 'Request Disconnect through the open app.',
-  ...rdpTools,
+  ...remoteTools,
 };
 
 const _logArguments = {
@@ -196,8 +196,8 @@ final class UiMcpSession {
               {
                 'name': entry.key,
                 'description': entry.value,
-                'inputSchema': rdpTools.containsKey(entry.key)
-                    ? rdpSchema(entry.key)
+                'inputSchema': remoteTools.containsKey(entry.key)
+                    ? remoteSchema(entry.key)
                     : {
                         'type': 'object',
                         'properties': switch (entry.key) {
@@ -209,7 +209,7 @@ final class UiMcpSession {
                       },
                 'annotations': {
                   'readOnlyHint': !_isMutation(entry.key),
-                  'openWorldHint': rdpTools.containsKey(entry.key),
+                  'openWorldHint': remoteTools.containsKey(entry.key),
                 },
               },
           ],
@@ -229,7 +229,9 @@ final class UiMcpSession {
         _pending.add(id);
         try {
           final value = await invoke(name, arguments);
-          final image = name == 'rdp_screenshot' ? value.remove('image') : null;
+          final image = name == 'rdp_screenshot' || name == 'vnc_screenshot'
+              ? value.remove('image')
+              : null;
           return result({
             'content': [
               {'type': 'text', 'text': jsonEncode(value)},
@@ -251,13 +253,18 @@ final class UiMcpSession {
   static bool _isMutation(String name) =>
       name == 'connectivity_connect' ||
       name == 'connectivity_disconnect' ||
-      (rdpTools.containsKey(name) &&
+      (remoteTools.containsKey(name) &&
+          name != 'vnc_targets' &&
+          name != 'vnc_state' &&
+          name != 'vnc_screenshot' &&
           name != 'rdp_targets' &&
           name != 'rdp_state' &&
           name != 'rdp_screenshot');
 
   static bool _validArguments(String name, Json arguments) {
-    if (rdpTools.containsKey(name)) return validRdpArguments(name, arguments);
+    if (remoteTools.containsKey(name)) {
+      return validRemoteArguments(name, arguments);
+    }
     if (name != 'logs_read' && name != 'client_logs_read') {
       return arguments.isEmpty;
     }
