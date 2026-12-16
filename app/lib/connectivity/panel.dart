@@ -495,19 +495,11 @@ class ConnectivityPanel extends StatelessWidget {
                 _heading(context, 'Устройства сети'),
                 if (peers != null &&
                     peerTimeout != null &&
-                    applied &&
-                    !disconnected)
+                    c.fresh &&
+                    s != null &&
+                    canShowPeerDirectory(s))
                   NetworkPeerList(
-                    key: ValueKey((
-                      peers,
-                      s.metadata.instanceId,
-                      s.activeProfileId,
-                      s.accountId,
-                      s.network.id,
-                      s.nodeId,
-                      s.agent.mapRevision,
-                      s.agent.targetMapRevision,
-                    )),
+                    key: peerDirectoryKey(peers!, s),
                     client: peers!,
                     timeout: peerTimeout!,
                     status: s,

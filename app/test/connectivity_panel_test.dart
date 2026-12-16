@@ -6,6 +6,7 @@ import 'package:endlessnet_client_ui/client/connectivity_client.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/connectivity/panel.dart';
+import 'package:endlessnet_client_ui/dashboard/peer_list.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -52,29 +53,236 @@ final class DnsFixture extends fixture.ConnectivityFixture
 
 final class TunnelPeers extends fixture.ConnectivityFixture
     implements PeerClient {
+  Completer<void>? gate;
+  var calls = 0;
+  String name = 'Телефон';
+  bool includeServer = true;
+
   @override
   Future<api.ListPeersResponse> listPeers(
     api.ListPeersRequest request,
     Duration timeout,
   ) async {
-    return api.ListPeersResponse(
+    calls++;
+    final pending = gate;
+    gate = null;
+    final result = api.ListPeersResponse(
       page: api.PageResponse(metadata: value.metadata),
       snapshotState: value.agent.snapshotState,
       mapRevision: value.agent.mapRevision,
       targetMapRevision: value.agent.targetMapRevision,
       peers: [
-        api.Peer(
-          id: 'phone',
-          hostname: 'Телефон',
-          overlayAddresses: ['100.96.0.2'],
-        ),
-        api.Peer(id: 'server', overlayAddresses: ['100.96.0.3']),
+        api.Peer(id: 'phone', hostname: name, overlayAddresses: ['100.96.0.2']),
+        if (includeServer)
+          api.Peer(id: 'server', overlayAddresses: ['100.96.0.3']),
       ],
     );
+    await pending?.future;
+    return result;
   }
 }
 
 void main() {
+  testWidgets('rapid revisions never restore a deleted peer', (tester) async {
+    final client = TunnelPeers();
+    final s = client.value;
+    s.connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_CONNECTED;
+    Future<void> render(int revision, {bool previous = false}) async {
+      s.agent =
+          api.AgentStatus(
+            nodeId: s.nodeId,
+            networkId: s.network.id,
+            snapshotState: previous
+                ? api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS
+                : api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
+          )..mergeFromProto3Json({
+            'mapRevision': '${previous ? revision - 1 : revision}',
+            'targetMapRevision': '$revision',
+          });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NetworkPeerList(
+              table: true,
+              client: client,
+              timeout: const Duration(seconds: 2),
+              status: api.Status.fromBuffer(s.writeToBuffer()),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await render(8);
+    await render(9, previous: true);
+    final slow = client.gate = Completer<void>();
+    await render(9);
+    await render(10, previous: true);
+    expect(find.text('server'), findsOneWidget);
+    expect(find.text('Офлайн'), findsNothing);
+    client.includeServer = false;
+    await render(10);
+    expect(find.text('server'), findsNothing);
+    slow.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('server'), findsNothing);
+    expect(find.text('Телефон'), findsOneWidget);
+
+    for (final change in [
+      () => s.activeProfileId = 'new-profile',
+      () => s.metadata.instanceId = 'restarted',
+    ]) {
+      change();
+      final pending = client.gate = Completer<void>();
+      await render(10);
+      expect(find.byType(DataTable), findsNothing);
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Телефон'), findsOneWidget);
+    }
+
+    final failed = client.gate = Completer<void>();
+    await render(11);
+    failed.completeError(StateError('read failed'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DataTable), findsNothing);
+    expect(
+      find.text('Не удалось получить список устройств сети.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'map application keeps scroll and selection, rejects old results and revocation',
+    (tester) async {
+      final client = TunnelPeers();
+      final s = client.value;
+      const current = api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT;
+      const previous = api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS;
+      s
+        ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
+        ..controlState = api.ControlState.CONTROL_STATE_READY
+        ..connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_CONNECTED;
+      s.intent.desiredState = api.DesiredState.DESIRED_STATE_CONNECTED;
+      s.agent = api.AgentStatus(
+        nodeId: s.nodeId,
+        networkId: s.network.id,
+        snapshotState: current,
+      )..mergeFromProto3Json({'mapRevision': '8', 'targetMapRevision': '8'});
+      s.peerTransports.add(
+        api.PeerTransportStatus(
+          peerId: 'phone',
+          selectedPath: api.PathKind.PATH_KIND_DIRECT,
+        ),
+      );
+      final c = fixture.controller(client);
+      addTearDown(c.dispose);
+      await c.bind(fixture.profile());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: BrandTheme.dark(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ConnectivityPanel(
+                controller: c,
+                simple: true,
+                peers: client,
+                peerTimeout: const Duration(seconds: 2),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> update() async {
+        await c.refresh();
+        await tester.pump();
+        await tester.pump();
+      }
+
+      final toggle = find.byTooltip('Раскрыть диагностику Direct — Телефон');
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final scroll = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+      );
+      ScrollPosition position() =>
+          tester.state<ScrollableState>(scroll).position;
+      position().jumpTo(80);
+      final old = client.gate = Completer<void>();
+      s.metadata.ensureGeneratedAt().nanos++;
+      await update();
+      expect(client.calls, 2);
+      s.agent.snapshotState = previous;
+      s.agent.targetMapRevision++;
+      await update();
+      expect(client.calls, 2);
+      expect(position().pixels, 80);
+      expect(find.text('Список устройств обновляется…'), findsOneWidget);
+      expect(find.text('Телефон'), findsOneWidget);
+      expect(find.text('Онлайн'), findsNothing);
+      expect(find.text('Direct'), findsNothing);
+      expect(
+        tester
+            .widget<TextButton>(
+              find.widgetWithText(TextButton, 'Проверить').first,
+            )
+            .onPressed,
+        isNull,
+      );
+      final next = client.gate = Completer<void>();
+      client.name = 'Новый';
+      s.agent
+        ..snapshotState = current
+        ..mapRevision = s.agent.targetMapRevision;
+      await update();
+      expect(client.calls, 3);
+      expect(find.text('Телефон'), findsOneWidget);
+      expect(find.text('Онлайн'), findsNothing);
+      next.complete();
+      await tester.pumpAndSettle();
+      old.complete();
+      await tester.pumpAndSettle();
+      expect(position().pixels, 80);
+      expect(
+        find.byTooltip('Свернуть диагностику Direct — Новый'),
+        findsOneWidget,
+      );
+      expect(find.text('Телефон'), findsNothing);
+      expect(find.text('Онлайн'), findsNWidgets(2));
+      s.agent.snapshotState = previous;
+      await update();
+      s.accountId = 'another';
+      await update();
+      expect(find.text('Новый'), findsNothing);
+      s.agent.snapshotState = current;
+      await update();
+      expect(
+        find.byTooltip('Раскрыть диагностику Direct — Новый'),
+        findsOneWidget,
+      );
+      final revoked = client.gate = Completer<void>();
+      s.metadata.ensureGeneratedAt().nanos++;
+      await update();
+      s.failures.add(
+        api.Failure(reasonKey: 'client.connection.registration_revoked'),
+      );
+      await update();
+      expect(find.byType(DataTable), findsNothing);
+      revoked.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(DataTable), findsNothing);
+      s.failures.clear();
+      await update();
+      expect(find.byType(DataTable), findsOneWidget);
+      s.connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED;
+      await update();
+      expect(find.byType(DataTable), findsNothing);
+    },
+  );
+
   testWidgets(
     'API and Relay observations survive independent transitions and reset on wake',
     (tester) async {

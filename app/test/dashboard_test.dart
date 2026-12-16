@@ -496,7 +496,7 @@ void main() {
     final probes = <String>[];
     Completer<String?>? slowPing;
     var tick = 0;
-    Future<void> refresh() async {
+    Future<void> refresh({bool previous = false}) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -506,6 +506,7 @@ void main() {
               timeout: const Duration(seconds: 2),
               status: api.Status(
                 activeProfileId: 'active-profile',
+                connectionPhase: api.ConnectionPhase.CONNECTION_PHASE_CONNECTED,
                 metadata: api.SnapshotMetadata(
                   instanceId: client.metadata.instanceId,
                   generatedAt: Timestamp.fromDateTime(
@@ -513,6 +514,9 @@ void main() {
                   ),
                 ),
                 agent: api.AgentStatus(
+                  snapshotState: previous
+                      ? api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS
+                      : api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
                   mapRevision: api.Status().mapRevision + 8,
                 ),
               ),
@@ -567,7 +571,32 @@ void main() {
     expect(probes, hasLength(4));
     client.lazy = true;
     await refresh();
+    final early = client.delayed = Completer<api.ListPeersResponse>();
+    await refresh();
+    early.complete(
+      api.ListPeersResponse(
+        snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS,
+        mapRevision: client.mapRevision,
+        targetMapRevision: client.mapRevision + 1,
+        page: api.PageResponse(metadata: client.metadata),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Сервер'), findsOneWidget);
+    expect(find.text('Нет актуального эндпоинта'), findsNothing);
+    expect(find.text('9 мс'), findsNothing);
+    expect(find.text('Список устройств обновляется…'), findsOneWidget);
+    await refresh(previous: true);
+    final obsolete = client.delayed = Completer<api.ListPeersResponse>();
+    await refresh();
+    await refresh(previous: true);
+    await refresh();
+    obsolete.completeError(StateError('obsolete request'));
     slowPing.complete('12 мс');
+    await tester.pumpAndSettle();
+    expect(find.text('12 мс'), findsNothing);
+    expect(find.text('Онлайн'), findsOneWidget);
+    expect(find.text('Офлайн'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(probes, hasLength(4));
   });

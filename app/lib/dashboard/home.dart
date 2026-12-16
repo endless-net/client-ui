@@ -513,34 +513,22 @@ class _DashboardHomeState extends State<DashboardHome> {
         'Подключитесь к EndlessNet, чтобы увидеть устройства сети.',
       );
     }
-    if (snapshot.agent.snapshotState !=
-        api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
+    if (!canShowPeerDirectory(snapshot)) {
       return const Text('Актуальный список устройств сети пока недоступен.');
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      key: ValueKey((
-        client,
-        snapshot.metadata.instanceId,
-        snapshot.activeProfileId,
-        snapshot.nodeId,
-        snapshot.network.id,
-        snapshot.accountId,
-      )),
+      key: peerDirectoryKey(client, snapshot),
       children: [
         NetworkPeerList(
-          key: ValueKey((
-            snapshot.agent.mapRevision,
-            snapshot.agent.generatedAt.seconds,
-            snapshot.agent.generatedAt.nanos,
-            snapshot.agent.targetMapRevision,
-          )),
           client: client,
           timeout: timeout,
           status: snapshot,
           remoteProtocols: controller.remoteProtocols,
         ),
-        if (client is ResourceClient)
+        if (client is ResourceClient &&
+            snapshot.agent.snapshotState ==
+                api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT)
           NetworkResourceList(
             client: client as ResourceClient,
             timeout: timeout,

@@ -21,6 +21,50 @@ import 'overlay_ping.dart';
 import 'file_transfers.dart';
 import 'shared_folders.dart';
 
+bool canShowPeerDirectory(api.Status s) {
+  final a = s.agent;
+  if (s.userDisconnected ||
+      a.connectionPaused ||
+      s.connectionPhase == api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED ||
+      s.connectionPhase == api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTING ||
+      s.controlState == api.ControlState.CONTROL_STATE_NOT_REGISTERED ||
+      s.controlState == api.ControlState.CONTROL_STATE_POLICY_BLOCKED ||
+      s.serviceState == api.ServiceState.SERVICE_STATE_NEEDS_ENROLLMENT ||
+      s.serviceState == api.ServiceState.SERVICE_STATE_POLICY_BLOCKED ||
+      s.failures.any(
+        (f) =>
+            f.reasonKey == 'client.connection.permission_revoked' ||
+            f.reasonKey == 'client.connection.registration_revoked',
+      ) ||
+      s.nodeId.isEmpty ||
+      a.nodeId != s.nodeId ||
+      s.network.id.isEmpty ||
+      a.networkId != s.network.id ||
+      a.targetMapRevision.isZero ||
+      a.mapRevision.isZero) {
+    return false;
+  }
+  if (a.snapshotState == api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
+    return a.mapRevision == a.targetMapRevision;
+  }
+  return a.snapshotState ==
+          api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS &&
+      s.connectionPhase == api.ConnectionPhase.CONNECTION_PHASE_CONNECTED;
+}
+
+Key peerDirectoryKey(PeerClient client, api.Status s) => ValueKey((
+  client,
+  s.metadata.instanceId,
+  s.activeProfileId,
+  s.nodeId,
+  s.network.id,
+  s.accountId,
+  s.connectionPhase,
+  s.intent.desiredState,
+  s.intent.updatedAt.seconds,
+  s.intent.updatedAt.nanos,
+));
+
 enum _Presence {
   online('Онлайн'),
   offline('Офлайн'),
@@ -66,7 +110,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   final _uiPings = <(String, String), String?>{};
   final _pendingPings = <(String, String)>{};
   final _inFlightPings = <(String, String)>{};
-  int _pingRefresh = 0;
+  int _requestGeneration = 0;
   int _pingScope = 0;
   bool _autoPingAllowed = false;
   bool _probing = false;
@@ -141,7 +185,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
 
   RemoteMachineActions? _remoteActions(api.Peer peer) {
     final client = widget.client;
-    if (!(Platform.isWindows || Platform.isAndroid) ||
+    if (!_hasCurrentPeerList ||
+        !(Platform.isWindows || Platform.isAndroid) ||
         client is! RemoteAccessClient ||
         widget.remoteProtocols.isEmpty) {
       return null;
@@ -178,7 +223,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           )
           .timeout(widget.timeout);
       if (!mounted ||
-          refresh != _pingRefresh ||
+          refresh != _requestGeneration ||
           !_samePingScope(snapshot, widget.status) ||
           snapshot.metadata.generatedAt != widget.status.metadata.generatedAt ||
           settings.metadata.instanceId != snapshot.metadata.instanceId ||
@@ -218,7 +263,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   }
 
   Future<void> _measurePeerPing((String, String) target) async {
-    if (_inFlightPings.contains(target)) return;
+    if (!_hasCurrentPeerList || _inFlightPings.contains(target)) return;
     final scope = _pingScope;
     setState(() => _inFlightPings.add(target));
     String? ping;
@@ -245,41 +290,70 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   var _failed = false;
   int _loadedPages = 0;
 
+  bool _telemetryChanged(api.Status before, api.Status after) =>
+      before.metadata.revision != after.metadata.revision ||
+      before.metadata.generatedAt != after.metadata.generatedAt ||
+      before.agent.generatedAt != after.agent.generatedAt ||
+      before.peerCount != after.peerCount ||
+      before.agent.peerCount != after.agent.peerCount;
+
   @override
   void didUpdateWidget(NetworkPeerList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final scopeChanged = !_samePingScope(oldWidget.status, widget.status);
-    if (scopeChanged) {
-      _pingScope++;
-      _uiPings.clear();
-      _pendingPings.clear();
-      _inFlightPings.clear();
+    final before = oldWidget.status;
+    final after = widget.status;
+    final changed =
+        peerDirectoryKey(oldWidget.client, before) !=
+        peerDirectoryKey(widget.client, after);
+    if (changed ||
+        before.agent.snapshotState != after.agent.snapshotState ||
+        before.agent.mapRevision != after.agent.mapRevision ||
+        before.agent.targetMapRevision != after.agent.targetMapRevision ||
+        oldWidget.fresh != widget.fresh) {
+      _invalidate();
+      if (changed) {
+        _peers.clear();
+        _expanded.clear();
+        _loadedPages = 0;
+      }
+      _start();
+    } else if (!_loading && _telemetryChanged(before, after)) {
+      _start();
     }
-    if ((widget.table || widget.mobile) &&
-        !_loading &&
-        (scopeChanged ||
-            oldWidget.status.metadata.generatedAt !=
-                widget.status.metadata.generatedAt)) {
-      _loading = true;
-      unawaited(_load('', pages: _loadedPages));
-    }
+  }
+
+  bool get _previous =>
+      widget.status.agent.snapshotState ==
+      api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS;
+
+  void _invalidate() {
+    _requestGeneration++;
+    _pingScope++;
+    _autoPingAllowed = false;
+    _uiPings.clear();
+    _pendingPings.clear();
+    _inFlightPings.clear();
+    _listSnapshot = null;
+    _nextPage = '';
+    _failed = false;
+  }
+
+  void _start() {
+    _loading = !_previous && widget.fresh;
+    if (_loading) unawaited(_load('', pages: _loadedPages));
   }
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load(''));
+    _start();
   }
 
   Future<void> _load(String token, {int pages = 1}) async {
-    final refresh = ++_pingRefresh;
+    final refresh = ++_requestGeneration;
     _autoPingAllowed = false;
     final snapshot = widget.status;
-    bool superseded() =>
-        widget.table &&
-        (!_samePingScope(snapshot, widget.status) ||
-            snapshot.metadata.generatedAt !=
-                widget.status.metadata.generatedAt);
+    bool telemetryChanged() => _telemetryChanged(snapshot, widget.status);
     final replace = token.isEmpty;
     final peers = <api.Peer>[];
     var readPages = 0;
@@ -294,22 +368,37 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               widget.timeout,
             )
             .timeout(widget.timeout);
-        if (!mounted) return;
-        if (response.snapshotState !=
-            api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
-          throw ClientCallFailure.protocol('listPeers', 'snapshotNotCurrent');
+        if (!mounted || refresh != _requestGeneration || telemetryChanged()) {
+          return;
         }
         final latest = widget.status;
-        if (response.mapRevision != latest.agent.mapRevision ||
-            response.targetMapRevision != latest.agent.targetMapRevision) {
-          throw ClientCallFailure.protocol('listPeers', 'mapRevisionMismatch');
-        }
         if (response.page.metadata.instanceId != latest.metadata.instanceId) {
           throw ClientCallFailure.protocol('listPeers', 'wrongInstance');
         }
         if (BigInt.parse(response.page.metadata.revision.toStringUnsigned()) <
             BigInt.parse(latest.metadata.revision.toStringUnsigned())) {
           throw ClientCallFailure.protocol('listPeers', 'staleRevision');
+        }
+        // ListPeers may observe the transition before the status stream.
+        if (response.snapshotState ==
+                api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_PREVIOUS &&
+            latest.connectionPhase ==
+                api.ConnectionPhase.CONNECTION_PHASE_CONNECTED &&
+            response.mapRevision == latest.agent.mapRevision &&
+            !response.targetMapRevision.isZero) {
+          setState(() {
+            _invalidate();
+            _loading = false;
+          });
+          return;
+        }
+        if (response.snapshotState !=
+            api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
+          throw ClientCallFailure.protocol('listPeers', 'snapshotNotCurrent');
+        }
+        if (response.mapRevision != latest.agent.mapRevision ||
+            response.targetMapRevision != latest.agent.targetMapRevision) {
+          throw ClientCallFailure.protocol('listPeers', 'mapRevisionMismatch');
         }
         if (token.isNotEmpty && response.page.nextPageToken == token) {
           throw ClientCallFailure.protocol('listPeers', 'repeatedPageToken');
@@ -334,7 +423,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         } else {
           _peers.addAll(peers);
         }
-        if (replace && !superseded()) {
+        if (replace) {
           _expanded.retainAll(peers.map((peer) => peer.id));
         }
         _loadedPages = replace ? readPages : _loadedPages + readPages;
@@ -342,22 +431,21 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
         _failed = false;
         _loading = false;
       });
-      if (!superseded()) unawaited(_refreshPings(snapshot, refresh));
+      unawaited(_refreshPings(snapshot, refresh));
     } catch (error) {
-      if (!mounted || superseded()) return;
+      if (!mounted || refresh != _requestGeneration || telemetryChanged()) {
+        return;
+      }
       recordUiFailure('peers.list', error);
       setState(() {
         _peers.clear();
-        _listSnapshot = null;
+        _invalidate();
         _expanded.clear();
-        _uiPings.clear();
-        _pendingPings.clear();
-        _nextPage = '';
         _loading = false;
         _failed = true;
       });
     } finally {
-      if (mounted && superseded()) {
+      if (mounted && refresh == _requestGeneration && telemetryChanged()) {
         _loading = true;
         unawaited(_load('', pages: _loadedPages));
       }
@@ -401,8 +489,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
   @override
   Widget build(BuildContext context) {
     final transports = {
-      for (final transport in widget.status.peerTransports)
-        transport.peerId: transport,
+      if (_hasCurrentPeerList)
+        for (final transport in widget.status.peerTransports)
+          transport.peerId: transport,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -421,13 +510,13 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             TextButton.icon(
               icon: const Icon(Icons.folder_shared_outlined),
               label: const Text('Общие папки'),
-              onPressed: _folders,
+              onPressed: _hasCurrentPeerList ? _folders : null,
             ),
           if (!widget.table && widget.client is FileTransferClient)
             TextButton.icon(
               icon: const Icon(Icons.folder_copy_outlined),
               label: const Text('Передача файлов'),
-              onPressed: _files,
+              onPressed: _hasCurrentPeerList ? _files : null,
             ),
         ],
         if (!widget.table && widget.mobileMenu == null)
@@ -513,6 +602,10 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 ),
               ),
             ),
+        if (!_hasCurrentPeerList &&
+            !_failed &&
+            (!_loading || _peers.isNotEmpty))
+          const Text('Список устройств обновляется…'),
         if (_loading && !_hasCurrentPeerList)
           const LinearProgressIndicator()
         else if (_failed) ...[
@@ -521,11 +614,13 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             onPressed: () => _request(''),
             child: const Text('Повторить'),
           ),
-        ] else if (_peers.isEmpty)
+        ] else if (_peers.isEmpty && _hasCurrentPeerList)
           const Text('Вам пока недоступны другие устройства в этой сети.')
         else if (_nextPage.isNotEmpty)
           TextButton(
-            onPressed: _loading ? null : () => _request(_nextPage),
+            onPressed: _loading || !_hasCurrentPeerList
+                ? null
+                : () => _request(_nextPage),
             child: const Text('Показать ещё'),
           ),
       ],
@@ -546,9 +641,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       api.PathKind.PATH_KIND_RELAY => 'Relay',
       _ => 'Путь не подтверждён',
     };
-    final online = peer.selectionReasonKey == 'client.transport.no_endpoint'
-        ? 'Офлайн'
-        : 'Онлайн';
+    final online = _presence(peer).label;
     return Card(
       child: ExpansionTile(
         key: PageStorageKey(peer.id),
@@ -569,7 +662,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
           if (observation != null && observation.hasDirectAttempt())
             DirectAttemptDetails(attempt: observation.directAttempt),
           ?_remoteActions(peer),
-          if (widget.client is FileTransferClient)
+          if (_hasCurrentPeerList && widget.client is FileTransferClient)
             TextButton.icon(
               icon: const Icon(Icons.send_outlined),
               label: const Text('Передать файл'),
@@ -640,7 +733,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 child: IconButton(
                   tooltip:
                       '${expanded ? 'Свернуть' : 'Раскрыть'} диагностику Direct — $name',
-                  onPressed: toggle,
+                  onPressed: _hasCurrentPeerList ? toggle : null,
                   icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
                 ),
               ),
@@ -648,7 +741,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               ?_remoteActions(peer),
             ],
           ),
-          onTap: toggle,
+          onTap: _hasCurrentPeerList ? toggle : null,
         ),
         DataCell(Text(_presence(peer).label)),
         DataCell(
@@ -660,8 +753,9 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 api.PathKind.PATH_KIND_DIRECT => 'Direct',
                 api.PathKind.PATH_KIND_RELAY => 'Relay',
                 _
-                    when peer.selectionReasonKey ==
-                        'client.transport.no_endpoint' =>
+                    when _hasCurrentPeerList &&
+                        peer.selectionReasonKey ==
+                            'client.transport.no_endpoint' =>
                   'Нет актуального эндпоинта',
                 _ => 'Не подтверждён',
               }),
@@ -672,7 +766,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               ?searchLabel,
               if (expanded && observation != null)
                 Text(cryptoSuiteLabel(observation, fresh: widget.fresh)),
-              if (expanded)
+              if (expanded && _hasCurrentPeerList)
                 DirectAttemptDetails(
                   attempt:
                       observation != null &&
@@ -717,7 +811,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 : peer.overlayAddresses.join(', '),
           ),
         ),
-        DataCell(SelectableText(_endpoints(peer))),
+        DataCell(SelectableText(_hasCurrentPeerList ? _endpoints(peer) : '—')),
       ],
     );
   }
