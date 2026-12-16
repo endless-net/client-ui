@@ -438,6 +438,51 @@ void main() {
     expect(r.sent!.requestId, nextId);
     c.dispose();
   });
+  test(
+    'journal checks non-adjacent duplicate sessions and validates the tail',
+    () {
+      final initial = CorrelationJournal.initialBytes;
+      Uint8List frame(SessionLoginCorrelation record) =>
+          CorrelationJournal.appendSessionLogin(initial, record);
+      final data = Uint8List.fromList([
+        ...initial,
+        ...frame(correlation()),
+        ...frame(correlation(id: nextId)),
+        ...frame(correlation()),
+      ]);
+      expect(
+        CorrelationJournal.sessionLoginRecords(data).map((r) => r.requestId),
+        [requestId, nextId, requestId],
+      );
+      final conflict = Uint8List.fromList([
+        ...data,
+        ...frame(correlation(node: 'other')),
+      ]);
+      expect(
+        () => CorrelationJournal.sessionLoginRecords(conflict),
+        throwsA(
+          isA<CorrelationStoreFailure>().having(
+            (e) => e.problem,
+            'problem',
+            CorrelationStoreProblem.conflict,
+          ),
+        ),
+      );
+      expect(
+        () => CorrelationJournal.sessionLoginRecords(
+          Uint8List.fromList([...conflict, 0]),
+        ),
+        throwsA(
+          isA<CorrelationStoreFailure>().having(
+            (e) => e.problem,
+            'problem',
+            CorrelationStoreProblem.corrupt,
+          ),
+        ),
+      );
+    },
+  );
+
   test('session correlation shares journal without altering enrollment and rejects UUID rebinding', () async {
     final io = journal.MemoryIO();
     final s = JournalCorrelationStore(io, maxBytes: 8192);

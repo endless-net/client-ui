@@ -13,6 +13,35 @@ Json request(String method, {Object? id, Json? params}) => {
 };
 
 void main() {
+  test('recovery keeps valid slots around gaps and a truncated tail', () async {
+    final directory = await Directory.systemTemp.createTemp('recovery-batch');
+    addTearDown(() => directory.delete(recursive: true));
+    final path = File('${directory.path}${Platform.pathSeparator}recovery.bin');
+    Future<(File, void Function())> acquire() async => (path, () {});
+    var now = DateTime.utc(2026, 12, 8);
+    final log = RecoveryLog(clock: () => now);
+    await log.open(acquire);
+    for (var i = 0; i < 6; i++) {
+      log.record(RecoveryEvent.connecting);
+      if (i == 1) now = now.add(const Duration(hours: 23));
+    }
+    await log.close();
+    final bytes = await path.readAsBytes();
+    bytes.fillRange(3 * 512, 4 * 512, 0);
+    await path.writeAsBytes(bytes.sublist(0, bytes.length - 1));
+    now = now.add(const Duration(hours: 2));
+    final reopened = RecoveryLog(clock: () => now);
+    addTearDown(reopened.close);
+    await reopened.open(acquire);
+    expect(reopened.storageUnavailable, false);
+    expect(reopened.historyGap, true);
+    expect(reopened.snapshot().map((entry) => entry['sequence']), [3, 5]);
+    await reopened.close();
+    final disk = await path.readAsBytes();
+    expect(disk.take(1024), everyElement(0));
+    expect(disk.skip(1024), bytes.skip(1024).take(bytes.length - 1025));
+  });
+
   test(
     'expired recovery slots are cleared on disk when the log reopens',
     () async {

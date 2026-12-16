@@ -290,7 +290,14 @@ final class CorrelationJournal {
     rows[key] = c;
   }
 
-  static Map<(String, String), EnrollmentCorrelation> decode(Uint8List data) {
+  static Map<(String, String), EnrollmentCorrelation> decode(Uint8List data) =>
+      _decode(data);
+
+  static Map<(String, String), EnrollmentCorrelation> _decode(
+    Uint8List data, {
+    List<SessionLoginCorrelation>? sessions,
+    List<RevocationCorrelation>? revocations,
+  }) {
     final rows = <(String, String), EnrollmentCorrelation>{};
     if (data.isEmpty) return rows;
     if (data.length < _magic.length ||
@@ -307,7 +314,9 @@ final class CorrelationJournal {
         _bad();
       }
       final end = pos + 4 + length;
-      final expected = sha256.convert(data.sublist(pos, end)).bytes;
+      final expected = sha256
+          .convert(Uint8List.sublistView(data, pos, end))
+          .bytes;
       if (!_same(data.sublist(end, end + _hashBytes), expected)) _bad();
       final body = Uint8List.sublistView(data, pos + 4, end);
       var offset = 0;
@@ -333,12 +342,18 @@ final class CorrelationJournal {
           profile = field();
         }
         if (profile == '@REV006') {
-          RevocationCorrelation.decode(body.sublist(offset));
+          final record = RevocationCorrelation.decode(
+            Uint8List.sublistView(body, offset),
+          );
+          if (predecessor == null) revocations?.add(record);
           pos = end + _hashBytes;
           continue;
         }
         if (profile == '@SES003') {
-          SessionLoginCorrelation.decode(body.sublist(offset));
+          final record = SessionLoginCorrelation.decode(
+            Uint8List.sublistView(body, offset),
+          );
+          if (predecessor == null) sessions?.add(record);
           pos = end + _hashBytes;
           continue;
         }
@@ -431,24 +446,14 @@ final class CorrelationJournal {
   static const _sessionMarker = [0, 7, 64, 83, 69, 83, 48, 48, 51];
 
   static List<SessionLoginCorrelation> sessionLoginRecords(Uint8List data) {
-    decode(data);
     final result = <SessionLoginCorrelation>[];
-    var pos = data.isEmpty ? 0 : _magic.length;
-    while (pos < data.length) {
-      final length = ByteData.sublistView(data, pos, pos + 4).getUint32(0);
-      final body = Uint8List.sublistView(data, pos + 4, pos + 4 + length);
-      if (body.length >= _sessionMarker.length &&
-          _same(body.sublist(0, _sessionMarker.length), _sessionMarker)) {
-        final value = SessionLoginCorrelation.decode(
-          body.sublist(_sessionMarker.length),
-        );
-        final reused = result.where((c) => c.requestId == value.requestId);
-        if (reused.any((c) => !c.same(value))) {
-          throw const CorrelationStoreFailure(CorrelationStoreProblem.conflict);
-        }
-        result.add(value);
+    _decode(data, sessions: result);
+    final byId = <String, SessionLoginCorrelation>{};
+    for (final value in result) {
+      final original = byId.putIfAbsent(value.requestId, () => value);
+      if (!original.same(value)) {
+        throw const CorrelationStoreFailure(CorrelationStoreProblem.conflict);
       }
-      pos += 4 + length + _hashBytes;
     }
     return result;
   }
@@ -500,21 +505,8 @@ final class CorrelationJournal {
   }
 
   static List<RevocationCorrelation> revocationRecords(Uint8List data) {
-    decode(
-      data,
-    ); // Validate all frames, including interleaved enrollment history.
     final result = <RevocationCorrelation>[];
-    var pos = data.isEmpty ? 0 : _magic.length;
-    while (pos < data.length) {
-      final length = ByteData.sublistView(data, pos, pos + 4).getUint32(0);
-      final body = Uint8List.sublistView(data, pos + 4, pos + 4 + length);
-      const marker = [0, 7, 64, 82, 69, 86, 48, 48, 54]; // length + @REV006.
-      if (body.length >= marker.length &&
-          _same(body.sublist(0, marker.length), marker)) {
-        result.add(RevocationCorrelation.decode(body.sublist(marker.length)));
-      }
-      pos += 4 + length + _hashBytes;
-    }
+    _decode(data, revocations: result);
     return result;
   }
 

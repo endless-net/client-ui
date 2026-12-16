@@ -119,9 +119,21 @@ final class RecoveryLog {
       await file.setPosition(0);
       final slots = <Json>[];
       final cutoff = _clock().toUtc().subtract(reportHistoryWindow);
-      for (var pos = 0; pos < length; pos += _slotBytes) {
-        operation = 'recovery.read';
-        final bytes = await file.read(_slotBytes);
+      operation = 'recovery.read';
+      final data = Uint8List(length);
+      var read = 0;
+      while (read < length) {
+        final count = await file.readInto(data, read);
+        if (count == 0) break;
+        read += count;
+      }
+      if (read < length) _historyGap = true;
+      for (var pos = 0; pos < read; pos += _slotBytes) {
+        final bytes = Uint8List.sublistView(
+          data,
+          pos,
+          (pos + _slotBytes).clamp(0, read),
+        );
         final end = bytes.indexOf(0);
         if (bytes.length == _slotBytes && bytes.every((byte) => byte == 0)) {
           continue;
@@ -266,17 +278,25 @@ final class RecoveryLog {
         final entries = _entries
             .where((entry) => (entry['sequence'] as int) > _written)
             .toList();
-        for (final entry in entries) {
-          final sequence = entry['sequence'] as int;
+        final positions = [
+          for (final entry in entries) _position(entry['sequence'] as int),
+        ];
+        for (final (start, end) in _runs(positions)) {
           operation = 'recovery.encode';
-          final bytes = utf8.encode(jsonEncode(entry));
-          final slot = Uint8List(_slotBytes)..setRange(0, bytes.length, bytes);
+          final buffer = Uint8List((end - start) * _slotBytes);
+          for (var i = start; i < end; i++) {
+            final bytes = utf8.encode(jsonEncode(entries[i]));
+            if (bytes.length > _slotBytes) throw const FormatException();
+            buffer.setAll((i - start) * _slotBytes, bytes);
+          }
           operation = 'recovery.seek';
-          await file.setPosition(_position(sequence));
+          await file.setPosition(positions[start]);
           operation = 'recovery.write';
-          await file.writeFrom(slot);
-          _stored[_position(sequence)] = _entryTime(entry);
-          _written = sequence;
+          await file.writeFrom(buffer);
+          for (var i = start; i < end; i++) {
+            _stored[positions[i]] = _entryTime(entries[i]);
+          }
+          _written = entries[end - 1]['sequence'] as int;
         }
         // All pending entries can have expired in memory while waiting to write.
         if (entries.isEmpty) _written = _sequence;
@@ -306,11 +326,13 @@ final class RecoveryLog {
         .map((slot) => slot.key)
         .toList();
     if (expired.isEmpty) return false;
-    final clear = Uint8List(_slotBytes);
-    for (final position in expired) {
-      await file.setPosition(position);
-      await file.writeFrom(clear);
-      _stored.remove(position);
+    expired.sort();
+    for (final (start, end) in _runs(expired)) {
+      await file.setPosition(expired[start]);
+      await file.writeFrom(Uint8List((end - start) * _slotBytes));
+      for (var i = start; i < end; i++) {
+        _stored.remove(expired[i]);
+      }
     }
     _historyGap = true;
     return true;
@@ -389,6 +411,18 @@ final class RecoveryLog {
         storageUnavailable = true;
       }
       _release = null;
+    }
+  }
+
+  // Split at wraparound and gaps so a write never touches unrelated slots.
+  static Iterable<(int, int)> _runs(List<int> positions) sync* {
+    var start = 0;
+    for (var i = 1; i <= positions.length; i++) {
+      if (i == positions.length ||
+          positions[i] != positions[i - 1] + _slotBytes) {
+        yield (start, i);
+        start = i;
+      }
     }
   }
 
