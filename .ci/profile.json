@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "client-ui",
-  "installer": {"name": "EndlessNet-{tag}-windows-amd64.msi", "client_tag": "v0.39.0", "client_commit": "14435a810bc4cdb4261db7d1ace0953e6c20430b"},
+  "installer": {"name": "EndlessNet-{tag}-windows-amd64.msi", "client_tag": "v0.40.0", "client_commit": "cfcb0dcbe04c4aa04c70f518e5b0a98fd23d62c7"},
   "modules": [{"path": "app", "kind": "flutter", "unit": ["test/enrollment_controller_test.dart", "test/grpc_enrollment_client_test.dart", "test/enrollment_panel_test.dart", "test/correlation_journal_test.dart", "test/server_trust_controller_test.dart", "test/server_trust_panel_test.dart", "test/launch_config_test.dart", "test/session_test.dart", "test/connectivity_controller_test.dart", "test/connectivity_panel_test.dart", "test/android_main_test.dart", "test/revocation_test.dart", "test/updates_test.dart", "test/update_agent_test.dart", "test/session_login_test.dart", "test/mcp_test.dart", "test/dashboard_test.dart", "test/file_transfers_test.dart", "test/shared_folders_test.dart", "test/remote_access_test.dart", "test/assistance_consent_test.dart", "test/rfb_viewer_test.dart", "test/rfb_surface_test.dart", "test/rdp_mcp_test.dart", "test/managed_settings_screen_test.dart", "test/diagnostic_incident_test.dart", "test/diagnostic_report_test.dart", "test/diagnostic_report_queue_test.dart"]}, {"path": ".", "kind": "go"}],
   "artifacts": [
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-windows-amd64", "module": "app", "target": {"os": "windows", "arch": "amd64"}},
