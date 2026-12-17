@@ -25,16 +25,9 @@ final class UpdateSelection {
         status.accountId.isEmpty) {
       throw const UpdateFailure();
     }
-    // Coordinator emits no policy when this account has no assigned version.
-    // Accept that default only with a ready owner connection and a live control
-    // link. Missing registration, a failed IPC or a recovering/offline snapshot
-    // must never turn an unknown target into latest.
+    // The local owner snapshot carries the saved assignment. A rejected
+    // network map must not prevent installing a client that can read it.
     if (!status.hasWindowsUpdatePolicy()) {
-      if (status.serviceState != api.ServiceState.SERVICE_STATE_CONNECTED ||
-          status.controlState != api.ControlState.CONTROL_STATE_READY ||
-          status.apiLink.state != api.LinkState.LINK_STATE_CONNECTED) {
-        throw const UpdateFailure();
-      }
       return UpdateSelection._(
         instance,
         status.activeProfileId,

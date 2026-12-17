@@ -222,14 +222,13 @@ void main() {
     },
   );
 
-  test('absent owner or policy data cannot select latest', () {
+  test('incomplete owner or malformed policy cannot select latest', () {
     final mutations = <void Function(api.Status)>[
       (s) => s.clearMetadata(),
       (s) => s.metadata.instanceId = 'other',
       (s) => s.metadata.clearRevision(),
       (s) => s.clearActiveProfileId(),
       (s) => s.clearAccountId(),
-      (s) => s.clearWindowsUpdatePolicy(),
       (s) => s.windowsUpdatePolicy.clearSourceRevision(),
       (s) => s.windowsUpdatePolicy.targetTag = '0.2.0',
       (s) => s.windowsUpdatePolicy.targetTag = 'v1.0.0',
@@ -251,38 +250,61 @@ void main() {
     expect(first.sameTarget(selection(status(revision: '5'))), isFalse);
   });
 
-  test(
-    'unassigned version selects latest only on a ready owner connection',
-    () {
+  test('local owner can update without a tunnel or an accepted map', () async {
+    for (final state in [
+      api.ServiceState.SERVICE_STATE_DISCONNECTED,
+      api.ServiceState.SERVICE_STATE_ERROR,
+      api.ServiceState.SERVICE_STATE_RECOVERING,
+    ]) {
       final value = status()
         ..clearWindowsUpdatePolicy()
-        ..serviceState = api.ServiceState.SERVICE_STATE_CONNECTED
-        ..controlState = api.ControlState.CONTROL_STATE_READY
-        ..apiLink = api.LinkObservation(
-          state: api.LinkState.LINK_STATE_CONNECTED,
+        ..serviceState = state
+        ..controlState = api.ControlState.CONTROL_STATE_REGISTERED;
+      final f = Fixture()..read = () => selection(value);
+      f.source.lookupRelease = (target) async {
+        expect(target, isNull);
+        value.apiLink = api.LinkObservation(
+          state: api.LinkState.LINK_STATE_RECONNECTING,
         );
-      final unassigned = selection(value);
-      expect(unassigned.target, isNull);
-      value.metadata.mergeFromProto3Json({'revision': '44'});
-      expect(unassigned.sameTarget(selection(value)), isTrue);
-      for (final mutate in <void Function(api.Status)>[
-        (s) => s.clearMetadata(),
-        (s) => s.clearActiveProfileId(),
-        (s) => s.clearAccountId(),
-        (s) => s.serviceState = api.ServiceState.SERVICE_STATE_RECOVERING,
-        (s) => s.controlState = api.ControlState.CONTROL_STATE_REGISTERED,
-        (s) => s.clearApiLink(),
-        (s) => s.apiLink.state = api.LinkState.LINK_STATE_RECONNECTING,
-        (s) => s.windowsUpdatePolicy = api.WindowsUpdatePolicy(),
-      ]) {
-        final changed = value.deepCopy();
-        mutate(changed);
-        expect(() => selection(changed), throwsA(isA<UpdateFailure>()));
-      }
-      expect(unassigned.sameTarget(selection(status())), isFalse);
-      expect(unassigned.sameTarget(selection(status(tag: 'v0.2.0'))), isFalse);
-    },
-  );
+        value.metadata.mergeFromProto3Json({'revision': '44'});
+        return WindowsRelease(ReleaseVersion('0.2.0'));
+      };
+      await f.agent.check();
+      expect(f.reads, 2);
+      expect(f.requests, 1);
+      expect(f.last.phase, AgentPhase.completed);
+    }
+  });
+
+  test('an assignment appearing offline cancels the latest offer', () async {
+    final value = status()..clearWindowsUpdatePolicy();
+    final f = Fixture()..read = () => selection(value);
+    f.source.lookupRelease = (_) async {
+      value.windowsUpdatePolicy = status(tag: 'v0.2.0').windowsUpdatePolicy;
+      return WindowsRelease(ReleaseVersion('0.2.0'));
+    };
+    await f.agent.check();
+    expect(f.requests, 0);
+    expect(f.last.phase, AgentPhase.available);
+    expect(selection(value).target!.text, '0.2.0');
+  });
+
+  test('unassigned needs complete owner metadata and no malformed policy', () {
+    final value = status()..clearWindowsUpdatePolicy();
+    expect(selection(value).sameTarget(selection(status())), isFalse);
+    for (final mutate in <void Function(api.Status)>[
+      (s) => s.clearMetadata(),
+      (s) => s.metadata.clearRevision(),
+      (s) => s.metadata.instanceId = 'other',
+      (s) => s.clearActiveProfileId(),
+      (s) => s.clearAccountId(),
+      (s) => s.windowsUpdatePolicy = api.WindowsUpdatePolicy(),
+    ]) {
+      final changed = value.deepCopy();
+      mutate(changed);
+      expect(() => selection(changed), throwsA(isA<UpdateFailure>()));
+    }
+  });
 
   test('headless check installs without a window or user action', () async {
     final f = Fixture();
