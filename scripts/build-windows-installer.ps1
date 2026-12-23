@@ -98,10 +98,6 @@ try {
     if ($LASTEXITCODE) { throw 'Native installer configure failed' }
     & cmake --build (Join-Path $work 'native') --config Release
     if ($LASTEXITCODE) { throw 'Native installer build failed' }
-    & ctest --test-dir (Join-Path $work 'native') -C Release --output-on-failure
-    if ($LASTEXITCODE) { throw 'Native update lifecycle checks failed' }
-    & go -C $repo test -short ./scripts/installer -run '^TestWindowsUpdateRetryPolicy$' -count=1
-    if ($LASTEXITCODE) { throw 'Windows update retry/recovery policy checks failed' }
     if ($env:WINDOWS_UPDATE_PUBLIC_KEY -cnotmatch '^[0-9a-f]{3904}$') { throw 'Expected ML-DSA-65 public key in WINDOWS_UPDATE_PUBLIC_KEY' }
     & go -C $repo build -trimpath -ldflags "-X main.publicKeyHex=$env:WINDOWS_UPDATE_PUBLIC_KEY" -o (Join-Path $bundle 'release-verify.exe') ./scripts/releaseverify
     if ($LASTEXITCODE) { throw 'Cannot build release verifier' }

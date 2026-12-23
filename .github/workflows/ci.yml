@@ -182,6 +182,18 @@ jobs:
           cmake --build "$env:RUNNER_TEMP/rdp-policy" --config Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir "$env:RUNNER_TEMP/rdp-policy" -C Release --output-on-failure
+      - name: Windows installer unit tests
+        if: runner.os == 'Windows' && github.ref_type != 'tag'
+        shell: pwsh
+        run: |
+          $native = Join-Path $env:RUNNER_TEMP 'installer-tests'
+          cmake -S packaging/windows -B $native -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $native --config Release --target update_lifecycle_unit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir $native -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -short ./scripts/installer -run '^TestWindowsUpdateRetryPolicy$' -count=1
       - uses: actions/upload-artifact@v4
         with:
           name: client-ui-${{ matrix.target }}
