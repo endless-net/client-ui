@@ -178,6 +178,9 @@ final class InstalledSessionClient extends InstalledClient
   InstalledSessionClient(super.instance);
 
   int sessionReads = 0;
+  int starts = 0;
+  bool loseNextSession = false;
+  api.SessionLoginAttempt? pendingLogin;
   late api.Session userSession;
   Completer<void>? sessionReadWait;
 
@@ -201,7 +204,15 @@ final class InstalledSessionClient extends InstalledClient
     Duration timeout,
   ) async {
     sessionReads++;
+    if (loseNextSession) {
+      loseNextSession = false;
+      throw ClientCallFailure.fromGrpc(
+        const grpc.GrpcError.unavailable(),
+        4096,
+      );
+    }
     final result = api.GetSessionResponse(
+      loginAttempt: pendingLogin,
       session: userSession,
       metadata: snapshot.metadata,
     );
@@ -219,7 +230,14 @@ final class InstalledSessionClient extends InstalledClient
   Future<api.SessionLoginAttempt> startSessionLogin(
     api.StartSessionLoginRequest request,
     Duration timeout,
-  ) async => throw StateError('unexpected login mutation');
+  ) async {
+    starts++;
+    final now = DateTime.now();
+    return pendingLogin = login_fixture.Remote().receipt(request.requestId)
+      ..metadata = snapshot.metadata
+      ..createdAt = Timestamp.fromDateTime(now)
+      ..deadline = Timestamp.fromDateTime(now.add(const Duration(minutes: 10)));
+  }
 }
 
 final class SessionCorrelation extends fixture.MemoryCorrelation
@@ -527,6 +545,103 @@ void main() {
       expect(p.browserCalls, 0);
     },
   );
+
+  for (final (delayed, disconnected) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    testWidgets(
+      'one account switch checks session, delayed=$delayed, disconnected=$disconnected',
+      (tester) async {
+        final client = InstalledSessionClient(
+          config_fixture.launchValues()['instance_id'] as String,
+        );
+        final store = SessionCorrelation();
+        final p = TestPlatform(client: client, store: store);
+        client.snapshot = api.Status(
+          metadata: fixture.metadata()..instanceId = client.instance,
+          activeProfileId: p.profile.id,
+          nodeId: 'old-node',
+          accountId: 'old-account',
+          network: api.Network(id: 'old-network'),
+          controlState: api.ControlState.CONTROL_STATE_REGISTERED,
+        );
+        client.userSession = api.Session(
+          state: api.SessionState.SESSION_STATE_EXPIRED,
+        );
+        final s = await UiSession.open(p, cancelled: () => false);
+        await s.initialize();
+        final login = s.sessionLogin!;
+        await login.start();
+        final request = client.pendingLogin!.requestId;
+        client.pendingLogin = null;
+        client.snapshot
+          ..clearNodeId()
+          ..clearAccountId()
+          ..clearNetwork()
+          ..controlState = api.ControlState.CONTROL_STATE_NOT_REGISTERED;
+        final started = DateTime.now();
+        client.value =
+            fixture.makeAttempt(
+                profileId: p.profile.id,
+                phase: api.EnrollmentPhase.ENROLLMENT_PHASE_REGISTERING,
+              )
+              ..createdAt = Timestamp.fromDateTime(started)
+              ..deadline = Timestamp.fromDateTime(
+                started.add(const Duration(minutes: 22)),
+              )
+              ..clearBrowserAction()
+              ..requestId = request
+              ..hostname = 'PC'
+              ..mode = api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION
+              ..metadata = client.snapshot.metadata
+              ..accountId = 'new-account'
+              ..networkId = 'new-network';
+        if (delayed) {
+          await tester.pump(const Duration(seconds: 2));
+          expect(login.registered, isFalse);
+          expect(p.connectivity.connects, 0);
+        }
+        client.value
+          ..phase = api.EnrollmentPhase.ENROLLMENT_PHASE_REGISTERED
+          ..nodeId = 'new-node';
+        client.snapshot
+          ..nodeId = 'new-node'
+          ..userDisconnected = disconnected
+          ..accountId = 'new-account'
+          ..network = api.Network(id: 'new-network')
+          ..storedState = api.StoredStatePresence(
+            identityPrivateKeyPresent: true,
+            tunnelPrivateKeyPresent: true,
+          )
+          ..controlState = api.ControlState.CONTROL_STATE_REGISTERED
+          ..connectionPhase = api.ConnectionPhase.CONNECTION_PHASE_DISCONNECTED;
+        client.userSession = api.Session(
+          state: api.SessionState.SESSION_STATE_ACTIVE,
+          expiresAt: Timestamp.fromDateTime(
+            DateTime.now().add(const Duration(hours: 1)),
+          ),
+        );
+        client.loseNextSession = delayed;
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(login.sessionActive, isTrue, reason: login.problem);
+        expect(s.enrollment.registeredConfirmed, isTrue);
+        expect(p.connectivity.connects, disconnected ? 0 : 1);
+        await s.close();
+        final reopened = await UiSession.open(p, cancelled: () => false);
+        await reopened.initialize();
+        await tester.pump();
+        expect(reopened.sessionLogin!.sessionActive, isTrue);
+        expect(p.connectivity.connects, disconnected ? 0 : 1);
+        expect(client.starts, 1);
+        expect(client.enrolls, 0);
+        await reopened.close();
+      },
+    );
+  }
 
   test('explicit login connects once after registration, reopen never auto-connects', () async {
     final values = config_fixture.launchValues();

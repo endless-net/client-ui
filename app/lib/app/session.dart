@@ -156,10 +156,13 @@ final class UiSession {
   String _sessionLoginPhase = '';
   bool _controlReady = false;
   bool _sessionRefreshPending = false;
+  String? _connectedSwitch;
+  bool _checkingSwitch = false;
 
   void _observeConnectivity() {
     if (!connectivity.fresh) return;
     sessionLogin?.observeConnectionLoginRequired(connectivity.loginRequired);
+    unawaited(_connectSwitchedAccount(refresh: false));
     final ready =
         connectivity.snapshot?.controlState ==
         api.ControlState.CONTROL_STATE_READY;
@@ -185,7 +188,8 @@ final class UiSession {
   ) async {
     if (closed) return false;
     if (enrollment.currentAttempt?.requestId != request ||
-        enrollment.currentAttempt?.nodeId != node) {
+        enrollment.currentAttempt?.nodeId != node ||
+        node.isNotEmpty && !enrollment.registeredConfirmed) {
       _connectAfterEnrollment = false;
       _dashboardLoggedIn = false;
       dashboard?.sessionLost();
@@ -231,6 +235,60 @@ final class UiSession {
       }
     }
     _refreshRecoveredSession();
+    unawaited(_connectSwitchedAccount(refresh: true));
+  }
+
+  Future<void> _connectSwitchedAccount({required bool refresh}) async {
+    final login = sessionLogin;
+    final node = login?.switchedNode;
+    final request = login?.explicitRequest;
+    if (closed ||
+        _checkingSwitch ||
+        node == null ||
+        request == null ||
+        _connectedSwitch == request) {
+      return;
+    }
+    bool matches() {
+      final attempt = enrollment.currentAttempt;
+      final status = connectivity.snapshot;
+      return !closed &&
+          login?.switchedNode == node &&
+          login?.explicitRequest == request &&
+          enrollment.registeredConfirmed &&
+          attempt != null &&
+          attempt.requestId == request &&
+          attempt.nodeId == node &&
+          status != null &&
+          status.activeProfileId == attempt.profileId &&
+          status.nodeId == node &&
+          status.accountId == attempt.accountId &&
+          status.network.id == attempt.networkId &&
+          !status.userDisconnected &&
+          status.intent.desiredState !=
+              api.DesiredState.DESIRED_STATE_CONNECTED;
+    }
+
+    _checkingSwitch = true;
+    try {
+      if (refresh && (!matches() || !connectivity.canConnect)) {
+        await connectivity.refresh();
+      }
+      final status = connectivity.snapshot;
+      if (connectivity.fresh &&
+          status?.nodeId == node &&
+          (status!.userDisconnected ||
+              status.intent.desiredState ==
+                  api.DesiredState.DESIRED_STATE_CONNECTED)) {
+        _connectedSwitch = request;
+        return;
+      }
+      if (!matches() || !connectivity.canConnect) return;
+      _connectedSwitch = request;
+      await connectivity.requestConnection(true, admitted: matches);
+    } finally {
+      _checkingSwitch = false;
+    }
   }
 
   String _revocationNodeContext = '';

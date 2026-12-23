@@ -49,11 +49,25 @@ final class SessionLoginController extends ChangeNotifier {
   String _node = '', _problem = '';
   bool _busy = false, _ready = false, _disposed = false, _registered = false;
   int _epoch = 0;
+  int _readRetries = 0;
+  String? _explicitRequest;
+  String? _switchedRequest;
   Timer? _timer;
+
+  // Only an explicit login in this window can initiate a new connection.
+  String? get switchedNode =>
+      !_busy &&
+          sessionActive &&
+          _explicitRequest != null &&
+          _explicitRequest == _switchedRequest
+      ? _node
+      : null;
+  String? get explicitRequest => _explicitRequest;
 
   Future<bool> Function(api.Profile, String, String)? onAccountSwitch;
 
   bool get busy => _busy;
+  bool get recovering => automaticPolling && !_ready && _readRetries < 3;
   bool get registered => _registered;
   String get problem => _problem;
   api.SessionLoginAttempt? get attempt => _attempt == null
@@ -124,6 +138,8 @@ final class SessionLoginController extends ChangeNotifier {
     _epoch++;
     _timer?.cancel();
     _profile = api.Profile.fromBuffer(profile.writeToBuffer());
+    _explicitRequest = _switchedRequest = null;
+    _readRetries = 0;
     _correlation = null;
     _attempt = null;
     _metadata = null;
@@ -194,6 +210,7 @@ final class SessionLoginController extends ChangeNotifier {
       if (restored != true) {
         throw ClientCallFailure.protocol(null, 'storedNodeMismatch');
       }
+      _switchedRequest = saved.requestId;
       _attempt = null;
       _session = null;
       // Registration can finish while the enrollment controller is binding.
@@ -331,17 +348,24 @@ final class SessionLoginController extends ChangeNotifier {
     _emit();
     try {
       await _readContext(epoch);
-      if (_current(epoch)) _ready = true;
+      if (_current(epoch)) {
+        _ready = true;
+        if (_problem.isEmpty && (_switchedRequest == null || sessionActive)) {
+          _readRetries = 0;
+        }
+      }
     } on ClientCallFailure catch (error) {
       recordUiFailure('login.refresh', error);
       if (_current(epoch)) {
         _ready = false;
-        _problem = 'Не удалось проверить сессию. Повторите проверку подключения к службе.';
+        _problem = recovering ? 'Повторяем проверку сессии…' : 'Не удалось проверить сессию. Повторите проверку подключения к службе.';
       }
     } catch (error) {
       recordUiFailure('login.refresh', error);
       if (_current(epoch)) {
-        _problem = 'Не удалось прочитать сохранённый вход. Запрос не заменён.';
+        _problem = recovering
+            ? 'Повторяем проверку сессии…'
+            : 'Не удалось прочитать сохранённый вход. Запрос не заменён.';
       }
     } finally {
       if (_current(epoch)) {
@@ -390,6 +414,9 @@ final class SessionLoginController extends ChangeNotifier {
         await _store.saveSessionLogin(_correlation!);
         if (!_current(epoch)) return;
       }
+      _explicitRequest = _correlation!.requestId;
+      _switchedRequest = null;
+      _readRetries = 0;
       final result = await _client
           .startSessionLogin(
             api.StartSessionLoginRequest(
@@ -468,7 +495,22 @@ final class SessionLoginController extends ChangeNotifier {
   }
 
   void _schedule() {
-    if (!automaticPolling || !_ready || _disposed) return;
+    if (!automaticPolling || _disposed || _busy) return;
+    // Status and GetSession can straddle profile replacement. Retry reads
+    // only, without replaying StartSessionLogin or changing its deadline.
+    if (!_ready ||
+        _problem.isNotEmpty ||
+        _switchedRequest != null &&
+            _registered &&
+            !sessionActive &&
+            !sessionExpired) {
+      if (_readRetries < 3) {
+        _timer?.cancel();
+        _timer = Timer(Duration(seconds: 1 << _readRetries++), refresh);
+        return;
+      }
+      if (!_ready) return;
+    }
     final now = _now();
     Duration? delay;
     if (sessionActive) {

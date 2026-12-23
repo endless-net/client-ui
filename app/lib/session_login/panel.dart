@@ -20,7 +20,9 @@ class SessionLoginPanel extends StatelessWidget {
       if (!c.registered) return const SizedBox.shrink();
       final a = c.attempt;
       final url = c.browserAction;
-      final sessionState = c.connectionLoginRequired
+      final sessionState = c.busy
+          ? 'Проверяем сессию…'
+          : c.connectionLoginRequired
           ? 'Требуется повторный вход для подключения.'
           : c.sessionActive
           ? 'Сессия пользователя действует.'
