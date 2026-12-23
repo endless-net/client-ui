@@ -299,6 +299,7 @@ final class CorrelationJournal {
     List<RevocationCorrelation>? revocations,
   }) {
     final rows = <(String, String), EnrollmentCorrelation>{};
+    final loginRequests = <(String, String), String>{};
     if (data.isEmpty) return rows;
     if (data.length < _magic.length ||
         !_same(data.sublist(0, _magic.length), _magic)) {
@@ -353,13 +354,25 @@ final class CorrelationJournal {
           final record = SessionLoginCorrelation.decode(
             Uint8List.sublistView(body, offset),
           );
-          if (predecessor == null) sessions?.add(record);
+          if (predecessor == null) {
+            sessions?.add(record);
+            loginRequests[(record.profileId, record.controlOrigin)] =
+                record.requestId;
+          }
           pos = end + _hashBytes;
           continue;
         }
         final origin = field();
         final uuid = field();
         final hostname = field();
+        // A confirmed switch consumes the login UUID as the new enrollment.
+        // Never replay commands for the previous network in this profile.
+        if (loginRequests[(profile, origin)] == uuid) {
+          loginRequests.remove((profile, origin));
+          revocations?.removeWhere(
+            (c) => c.profileId == profile && c.controlOrigin == origin,
+          );
+        }
         if (body.length - offset != 12) _bad();
         final tail = ByteData.sublistView(body, offset);
         final mode = api.EnrollmentMode.valueOf(tail.getUint32(0));

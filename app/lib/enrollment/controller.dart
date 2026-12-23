@@ -11,6 +11,7 @@ import '../client/browser_consent.dart';
 import '../client/call_failure.dart';
 import '../client/correlation_journal.dart';
 import '../client/enrollment_client.dart';
+import '../client/session_login_correlation.dart';
 
 enum EnrollmentLinkState { detached, loading, available, unavailable, mismatch }
 
@@ -290,6 +291,57 @@ final class EnrollmentController extends ChangeNotifier {
       }
       _correlation = stored;
       _link = EnrollmentLinkState.available;
+      final journal = _store;
+      if (journal is SessionLoginCorrelationStore &&
+          runtime.callerAccess == api.Access.ACCESS_OWNER &&
+          status.activeProfileId == bound.id) {
+        final login = await (journal as SessionLoginCorrelationStore)
+            .readSessionLogin(bound.id, bound.controlOrigin);
+        if (!_current(epoch)) return;
+        if (login != null &&
+            login.nodeId != status.nodeId &&
+            login.requestId != stored?.requestId) {
+          login.validate();
+          final current = await _call(
+            _client.attempt(
+              api.GetEnrollmentAttemptRequest(
+                profile: api.ProfileRef(profileId: bound.id),
+                current: true,
+              ),
+              _timeout,
+            ),
+          );
+          if (!_current(epoch)) return;
+          if (login.profileId != bound.id ||
+              login.controlOrigin != bound.controlOrigin ||
+              current.profileId != bound.id ||
+              current.requestId != login.requestId ||
+              current.hostname.isEmpty ||
+              current.hasBrowserAction() ||
+              current.phase ==
+                  api.EnrollmentPhase.ENROLLMENT_PHASE_AWAITING_LOGIN ||
+              status.nodeId.isNotEmpty && status.nodeId != current.nodeId) {
+            throw StateError('account switch binding');
+          }
+          final next = EnrollmentCorrelation(
+            profileId: bound.id,
+            controlOrigin: bound.controlOrigin,
+            requestId: current.requestId,
+            hostname: current.hostname,
+            mode: current.mode,
+          );
+          _validateAttempt(current, next);
+          if (stored == null) {
+            await _store.save(next);
+          } else {
+            await _store.replace(stored, next);
+          }
+          if (!_current(epoch)) return;
+          _correlation = next;
+          await _accept(current, epoch);
+          return;
+        }
+      }
       if (stored != null) {
         await _recover(epoch);
       } else if (restoreInstalledAttempt &&
@@ -758,12 +810,10 @@ final class EnrollmentController extends ChangeNotifier {
       value.instanceId.isNotEmpty &&
       (_metadata == null || _revisionAtLeast(value, _metadata!));
 
-  Future<void> _accept(
+  void _validateAttempt(
     api.EnrollmentAttempt value,
-    int epoch, {
-    DateTime? automaticUntil,
-  }) async {
-    final record = _correlation!;
+    EnrollmentCorrelation record,
+  ) {
     if (value.profileId != record.profileId ||
         value.requestId != record.requestId ||
         value.attemptId.isEmpty ||
@@ -798,6 +848,14 @@ final class EnrollmentController extends ChangeNotifier {
                 value.networkId != _attempt!.networkId))) {
       throw StateError('attempt binding');
     }
+  }
+
+  Future<void> _accept(
+    api.EnrollmentAttempt value,
+    int epoch, {
+    DateTime? automaticUntil,
+  }) async {
+    _validateAttempt(value, _correlation!);
     if (value.hasRecoveryDeadline()) {
       await _rememberRecovery(
         epoch,

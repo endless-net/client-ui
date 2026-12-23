@@ -177,6 +177,41 @@ SessionLoginController controller(
 );
 
 void main() {
+  test(
+    'confirmed enrollment takes over the browser login without a second Start',
+    () async {
+      final r = Remote();
+      final s = Store();
+      final c = controller(r, s);
+      addTearDown(c.dispose);
+      await c.bind(profile());
+      await c.start();
+      expect(c.browserAction, isNotNull);
+      c.onAccountSwitch = (p, id, node) async =>
+          p.id == profileId &&
+          id == requestId &&
+          (node.isEmpty || node == 'new-node');
+      r
+        ..node = ''
+        ..current = null;
+      await c.refresh();
+      expect(c.registered, isFalse);
+      expect(c.canStart, isFalse);
+      expect(c.attempt, isNull);
+      expect(c.problem, isEmpty);
+      r
+        ..node = 'new-node'
+        ..state = api.Session(
+          state: api.SessionState.SESSION_STATE_ACTIVE,
+          expiresAt: Timestamp.fromDateTime(at.add(const Duration(hours: 1))),
+        );
+      await c.refresh();
+      expect(c.sessionActive, isTrue);
+      expect(c.registered, isTrue);
+      expect(c.browserAction, isNull);
+      expect(r.mutations, 1);
+    },
+  );
   test('ordinary login requires Node and rejects an unknown purpose', () async {
     final r = Remote()..node = '';
     final c = controller(r, Store());

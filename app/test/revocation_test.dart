@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:endlessnet_client_ui/client/session_login_correlation.dart';
+
 import 'dart:typed_data';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
@@ -122,6 +125,48 @@ RevocationController controller(Remote remote, JournalCorrelationStore store) =>
     );
 
 void main() {
+  test(
+    'a confirmed account switch retires old revocations only for that profile',
+    () async {
+      final io = journal.MemoryIO();
+      final store = JournalCorrelationStore(io, maxBytes: 16384);
+      final old = journal.record(profile: profileId);
+      final next = journal.record(
+        profile: profileId,
+        uuid: '00000000-0000-4000-8000-000000000003',
+      );
+      await store.save(old);
+      await store.saveRevocation(correlation());
+      const other = '1b6e11e3-3daa-4846-92ed-e07b6d8ce566';
+      await store.saveRevocation(
+        RevocationCorrelation(
+          profileId: other,
+          controlOrigin: origin,
+          commandId: commandId,
+          target: target(),
+        ),
+      );
+      await store.saveSessionLogin(
+        SessionLoginCorrelation(
+          profileId: profileId,
+          controlOrigin: origin,
+          nodeId: 'old',
+          requestId: next.requestId,
+          purpose: api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION,
+        ),
+      );
+      expect(await store.readRevocation(profileId, origin), isNotNull);
+      await store.replace(old, next);
+      final reopened = JournalCorrelationStore(io, maxBytes: 16384);
+      expect(await reopened.readRevocation(profileId, origin), isNull);
+      expect(await reopened.readRevocation(other, origin), isNotNull);
+      await reopened.saveRevocation(correlation('new-target'));
+      expect(
+        (await reopened.readRevocation(profileId, origin))?.target.nodeId,
+        'new-target',
+      );
+    },
+  );
   test(
     'stale local instance cannot resolve an unknown original command',
     () async {

@@ -33,13 +33,34 @@ jobs:
   checks:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tagged commit passed both workflows on main
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          for workflow in go-ci.yml ci.yml; do
+            checked_sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" \
+              --branch main --event push --commit "$GITHUB_SHA" --status success \
+              --limit 1 --json headSha --jq '.[0].headSha // ""')
+            test "$checked_sha" = "$GITHUB_SHA"
+          done
       - uses: actions/setup-go@v6
+        if: github.ref_type != 'tag'
         with:
           go-version: '1.27.5'
           cache: false
       - name: Install pinned Flutter
+        if: github.ref_type != 'tag'
         shell: bash
         run: |
           git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -51,6 +72,7 @@ jobs:
           test "$ID" = ubuntu
           test "$VERSION_ID" = 26.04
       - name: Flutter application checks
+        if: github.ref_type != 'tag'
         shell: bash
         env:
           DIAGNOSTICS_API_READ_TOKEN: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v0.')) && secrets.DIAGNOSTICS_API_READ_TOKEN || '' }}
@@ -58,6 +80,7 @@ jobs:
           test -n "${DIAGNOSTICS_API_READ_TOKEN:-}" || { echo '::error::Private Diagnostics SDK access requires a trusted push and a read-only token'; exit 1; }
           go run ./scripts/ci check
       - name: Shared Flutter library unit checks
+        if: github.ref_type != 'tag'
         run: go run ./scripts/ci library
 
   build:
@@ -97,7 +120,7 @@ jobs:
           dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 7.0.0
           "$env:RUNNER_TEMP/wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Verify Windows update signatures
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.ref_type != 'tag'
         shell: pwsh
         run: ./scripts/tests/check-windows-update-proof.ps1
       - name: Set up Java for Android SDK
@@ -150,7 +173,7 @@ jobs:
           fi
           go run ./scripts/ci build --target "$BUILD_TARGET"
       - name: Windows native unit tests
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.ref_type != 'tag'
         shell: pwsh
         run: |
           $stage = (Resolve-Path 'app/build/windows/x64/rdp/stage').Path

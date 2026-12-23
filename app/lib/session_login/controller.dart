@@ -51,6 +51,8 @@ final class SessionLoginController extends ChangeNotifier {
   int _epoch = 0;
   Timer? _timer;
 
+  Future<bool> Function(api.Profile, String, String)? onAccountSwitch;
+
   bool get busy => _busy;
   bool get registered => _registered;
   String get problem => _problem;
@@ -81,6 +83,7 @@ final class SessionLoginController extends ChangeNotifier {
   }
 
   bool get canStart =>
+      _registered &&
       _ready &&
       !_busy &&
       (!sessionActive || connectionLoginRequired) &&
@@ -161,20 +164,67 @@ final class SessionLoginController extends ChangeNotifier {
         'loginCapabilityMismatch',
       );
     }
-    final status = await _client.status(_timeout).timeout(_timeout);
+    var status = await _client.status(_timeout).timeout(_timeout);
     if (!_current(epoch)) return;
     if (!status.hasMetadata() ||
         status.metadata.instanceId != _instance ||
-        status.activeProfileId != _profile!.id ||
-        status.nodeId.isEmpty) {
+        status.activeProfileId != _profile!.id) {
       throw ClientCallFailure.protocol('getStatus', 'profileContextMismatch');
     }
-    if (_node.isNotEmpty && _node != status.nodeId) {
+    _checkMetadata(status.metadata);
+    final saved = await _store.readSessionLogin(
+      _profile!.id,
+      _profile!.controlOrigin,
+    );
+    if (!_current(epoch)) return;
+    saved?.validate();
+    if (saved != null &&
+        (saved.profileId != _profile!.id ||
+            saved.controlOrigin != _profile!.controlOrigin)) {
+      throw ClientCallFailure.protocol(null, 'storedNodeMismatch');
+    }
+    final changed = saved != null && saved.nodeId != status.nodeId;
+    if (changed) {
+      final restored = await onAccountSwitch?.call(
+        _profile!,
+        saved.requestId,
+        status.nodeId,
+      );
+      if (!_current(epoch)) return;
+      if (restored != true) {
+        throw ClientCallFailure.protocol(null, 'storedNodeMismatch');
+      }
+      _attempt = null;
+      _session = null;
+      // Registration can finish while the enrollment controller is binding.
+      // Its notification is ignored while this refresh is busy.
+      if (status.nodeId.isEmpty) {
+        status = await _client.status(_timeout).timeout(_timeout);
+        if (!_current(epoch)) return;
+        _checkMetadata(status.metadata);
+        if (status.activeProfileId != _profile!.id ||
+            status.nodeId.isNotEmpty &&
+                await onAccountSwitch?.call(
+                      _profile!,
+                      saved.requestId,
+                      status.nodeId,
+                    ) !=
+                    true) {
+          throw ClientCallFailure.protocol(
+            'getStatus',
+            'profileContextMismatch',
+          );
+        }
+        if (!_current(epoch)) return;
+      }
+    } else if (status.nodeId.isEmpty ||
+        _node.isNotEmpty && _node != status.nodeId) {
       throw ClientCallFailure.protocol('getStatus', 'nodeChanged');
     }
     _node = status.nodeId;
     _registered = _node.isNotEmpty;
-    _checkMetadata(status.metadata);
+    _correlation = changed ? null : saved;
+    if (!_registered) return;
     final response = await _client
         .session(api.GetSessionRequest(profile: _ref), _timeout)
         .timeout(_timeout);
@@ -184,18 +234,6 @@ final class SessionLoginController extends ChangeNotifier {
     }
     _checkMetadata(response.metadata);
     _session = api.Session.fromBuffer(response.session.writeToBuffer());
-    _correlation = await _store.readSessionLogin(
-      _profile!.id,
-      _profile!.controlOrigin,
-    );
-    if (!_current(epoch)) return;
-    _correlation?.validate();
-    if (_correlation != null &&
-        (_correlation!.profileId != _profile!.id ||
-            _correlation!.controlOrigin != _profile!.controlOrigin ||
-            _correlation!.nodeId.isNotEmpty && _correlation!.nodeId != _node)) {
-      throw ClientCallFailure.protocol(null, 'storedNodeMismatch');
-    }
     if (_correlation == null && response.hasLoginAttempt()) {
       final a = response.loginAttempt;
       _validateAttempt(a, a.requestId);
@@ -325,6 +363,7 @@ final class SessionLoginController extends ChangeNotifier {
       // Fresh authority/CAS before a mutation; no automatic mutation on reopen.
       await _readContext(epoch);
       if (!_current(epoch)) return;
+      if (!_registered || retryOriginal && _correlation == null) return;
       if (!retryOriginal &&
           ((sessionActive && !connectionLoginRequired) ||
               _correlation != null &&

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:endlessnet_client_ui/client/session_login_correlation.dart';
+
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grpc/grpc.dart' as grpc;
@@ -62,6 +64,24 @@ class MemoryCorrelation implements CorrelationStore {
     await pendingSave?.future;
     records[record.profileId] = record;
   }
+}
+
+class SwitchStore extends MemoryCorrelation
+    implements SessionLoginCorrelationStore {
+  @override
+  Future<SessionLoginCorrelation?> readSessionLogin(
+    String profile,
+    String origin,
+  ) async => SessionLoginCorrelation(
+    profileId: profile,
+    controlOrigin: origin,
+    nodeId: 'old-node',
+    requestId: requestId,
+    purpose: api.SessionLoginPurpose.SESSION_LOGIN_PURPOSE_USER_SESSION,
+  );
+  @override
+  Future<void> saveSessionLogin(SessionLoginCorrelation value) async =>
+      fail('unexpected login');
 }
 
 class FakeClient implements EnrollmentClient {
@@ -246,6 +266,47 @@ EnrollmentController automaticController(
 );
 
 void main() {
+  test('confirmed account switch replaces old enrollment and survives reopen without Enroll', () async {
+    final store = SwitchStore();
+    final client = FakeClient();
+    await store.save(
+      EnrollmentCorrelation(
+        profileId: profile().id,
+        controlOrigin: profile().controlOrigin,
+        requestId: '00000000-0000-4000-8000-000000000002',
+        hostname: 'PC',
+        mode: api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION,
+      ),
+    );
+    client.snapshot.activeProfileId = profile().id;
+    client.value =
+        makeAttempt(
+            phase: api.EnrollmentPhase.ENROLLMENT_PHASE_CHOOSING_CONTEXT,
+          )
+          ..clearBrowserAction()
+          ..hostname = 'PC'
+          ..mode = api.EnrollmentMode.ENROLLMENT_MODE_WORKSTATION;
+    final c = controller(client, store);
+    addTearDown(c.dispose);
+    await c.bind(profile());
+    expect(client.lookup!.current, isTrue);
+    expect(c.correlation?.requestId, requestId);
+    expect(c.browserAction, isNull);
+    client.snapshot
+      ..nodeId = 'new-node'
+      ..accountId = 'account-B'
+      ..network = api.Network(id: 'network-B');
+    client.value
+      ..phase = api.EnrollmentPhase.ENROLLMENT_PHASE_REGISTERED
+      ..nodeId = 'new-node'
+      ..accountId = 'account-B'
+      ..networkId = 'network-B';
+    final reopened = controller(client, store);
+    addTearDown(reopened.dispose);
+    await reopened.bind(profile());
+    expect(reopened.registeredConfirmed, isTrue);
+    expect(client.enrolls, 0);
+  });
   test('UI adopts the CLI pending attempt and official consent origin without Enroll', () async {
     final client = FakeClient();
     client.snapshot = api.Status(

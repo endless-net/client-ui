@@ -31,12 +31,12 @@ class SessionLoginPanel extends StatelessWidget {
         api.SessionLoginPhase.SESSION_LOGIN_PHASE_PREPARING =>
           'Подготовка входа…',
         api.SessionLoginPhase.SESSION_LOGIN_PHASE_AWAITING_CONFIRMATION =>
-          'Подтвердите вход тем же пользователем в браузере.',
-        api.SessionLoginPhase.SESSION_LOGIN_PHASE_DENIED => 'Вход отклонён. Используйте пользователя, зарегистрировавшего устройство.',
+          'Подтвердите вход в браузере.',
+        api.SessionLoginPhase.SESSION_LOGIN_PHASE_DENIED => 'Вход отклонён.',
         api.SessionLoginPhase.SESSION_LOGIN_PHASE_EXPIRED =>
           'Время подтверждения входа истекло.',
         api.SessionLoginPhase.SESSION_LOGIN_PHASE_FAILED =>
-          'Не удалось завершить вход. Регистрация устройства сохранена.',
+          'Не удалось завершить вход.',
         api.SessionLoginPhase.SESSION_LOGIN_PHASE_UNCERTAIN =>
           'Исход входа пока неизвестен. Сохранённый запрос не заменён.',
         _ => sessionState,
@@ -47,10 +47,6 @@ class SessionLoginPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(state),
-            if (a?.restriction.reasonKey == 'client.session.foreign_user')
-              const Text(
-                'Выполнен вход другим пользователем. Сессия и регистрация устройства не заменены.',
-              ),
             if (c.problem.isNotEmpty) Text(c.problem),
             Wrap(
               spacing: 12,

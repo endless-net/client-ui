@@ -108,6 +108,7 @@ final class UiSession {
     _bindBoard(_connection.profile);
     enrollment.addListener(_observeEnrollment);
     connectivity.addListener(_observeConnectivity);
+    sessionLogin?.onAccountSwitch = _restoreAccountSwitch;
     sessionLogin?.addListener(_observeSession);
   }
 
@@ -175,6 +176,32 @@ final class UiSession {
     if (login.registered && !login.sessionActive) {
       unawaited(login.refresh());
     }
+  }
+
+  Future<bool> _restoreAccountSwitch(
+    api.Profile profile,
+    String request,
+    String node,
+  ) async {
+    if (closed) return false;
+    if (enrollment.currentAttempt?.requestId != request ||
+        enrollment.currentAttempt?.nodeId != node) {
+      _connectAfterEnrollment = false;
+      _dashboardLoggedIn = false;
+      dashboard?.sessionLost();
+      await enrollment.bind(profile);
+      if (closed) return false;
+      await connectivity.bind(profile);
+      if (closed) return false;
+      await revocation?.bind(profile);
+    }
+    final current = enrollment.currentAttempt;
+    return !closed &&
+        current != null &&
+        current.profileId == profile.id &&
+        current.requestId == request &&
+        (node.isEmpty || current.nodeId == node) &&
+        (current.nodeId.isEmpty || enrollment.registeredConfirmed);
   }
 
   void _observeSession() {
