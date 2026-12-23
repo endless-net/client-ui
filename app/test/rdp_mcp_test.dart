@@ -9,6 +9,8 @@ import 'package:endlessnet_client_ui/mcp/remote_controller.dart';
 import 'package:endlessnet_client_ui/mcp/remote_tools.dart';
 import 'package:endlessnet_client_ui/remote_access/host_trust.dart';
 import 'package:endlessnet_client_ui/remote_access/rdp_engine.dart';
+import 'package:endlessnet_client_ui/remote_access/remote_page.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Pins implements RemotePins {
@@ -83,6 +85,7 @@ class _Rpc implements RemoteAccessRequests {
   Completer<api.RemoteAccessSnapshot>? closeGate;
   bool loseActivationReply = false;
   bool rejectTotp = false;
+  bool skipCode = false;
   int until = 2000000000;
   final replies = StreamController<api.OpenRemoteAccessStreamResponse>();
   StreamSubscription<api.OpenRemoteAccessStreamRequest>? subscription;
@@ -93,7 +96,11 @@ class _Rpc implements RemoteAccessRequests {
           target: target,
           sessionId:
               phase ==
-                  api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP
+                      api
+                          .RemoteAccessPhase
+                          .REMOTE_ACCESS_PHASE_AWAITING_START ||
+                  phase ==
+                      api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP
               ? ''
               : 'session',
           targetServerName: 'target.example',
@@ -125,7 +132,9 @@ class _Rpc implements RemoteAccessRequests {
     view = request.view;
     expect(request.mutation.expectedInstanceId, 'instance');
     snapshot = stateFor(
-      api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP,
+      skipCode
+          ? api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START
+          : api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP,
     );
     return prepareGate == null ? snapshot : await prepareGate!.future;
   }
@@ -234,11 +243,20 @@ void main() {
     expect(attempt['error'], isNull);
   }
 
-  Future<Json> start() => call('rdp_start', {
+  Future<Json> start({bool withCode = true}) => call('rdp_start', {
     'attemptId': attempt['attemptId'],
-    'totp': '123456',
+    if (withCode) 'totp': '123456',
     'username': 'operator',
     'password': 'secret-test-password',
+  });
+  test('RDP uses only the code condition returned by the server', () async {
+    client.rpc.skipCode = true;
+    await prepare();
+    expect(attempt['totpRequired'], false);
+    expect((await start())['error'], 'unexpectedTotp');
+    expect((await start(withCode: false))['error'], isNull);
+    expect(client.rpc.calls, isNot(contains('verify')));
+    expect(client.rpc.calls, contains('activate'));
   });
   Future<void> attach() async {
     await start();
@@ -246,6 +264,40 @@ void main() {
     await tick();
   }
 
+  for (final skip in [true, false]) {
+    for (final protocol in [
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH,
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW,
+    ]) {
+      testWidgets('remote page $protocol skipCode=$skip', (tester) async {
+        client.rpc.skipCode = skip;
+        client.rpc.target.protocol = protocol;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: RemoteAccessPage(
+              client: client,
+              target: client.rpc.target,
+              status: client.current,
+              timeout: const Duration(seconds: 1),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Код TOTP EndlessNet'),
+          skip ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.text(skip ? 'Подключиться' : 'Подтвердить и подключиться'),
+          findsOneWidget,
+        );
+        expect(client.rpc.calls, isNot(contains('activate')));
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+      });
+    }
+  }
   setUp(() {
     client = _Client();
     engine = _Engine();
@@ -333,6 +385,8 @@ void main() {
     'requires TOTP, fences other MCP channels and does not retry start',
     () async {
       await prepare();
+      expect(attempt['totpRequired'], true);
+      expect((await start(withCode: false))['error'], 'totpRequired');
       bool other() => true;
       expect(
         (await controller.invoke('rdp_state', {
@@ -536,7 +590,7 @@ void main() {
     },
   );
 
-  test('VNC schemas require exact mode and TOTP without login or port', () {
+  test('VNC schemas require exact mode and validate optional TOTP without login or port', () {
     expect(remoteTools.keys.where((n) => n.startsWith('vnc_')), hasLength(9));
     expect(
       validRemoteArguments('vnc_prepare', {'nodeId': 'target', 'mode': 'view'}),
@@ -580,6 +634,7 @@ void main() {
       'VNC consent, channel binding, frame and input control=$control',
       () async {
         final rpc = client.rpc;
+        rpc.skipCode = !control;
         final mode = control ? 'control' : 'view';
         rpc.target
           ..port = 0
@@ -603,7 +658,8 @@ void main() {
           (await controller.invoke('vnc_state', id, () => true))['error'],
           'attemptUnavailable',
         );
-        final launch = {...id, 'totp': '123456'};
+        expect(attempt['totpRequired'], control);
+        final launch = {...id, if (control) 'totp': '123456'};
         expect((await call('vnc_start', launch))['error'], isNull);
         expect(
           (await call('vnc_start', launch))['error'],

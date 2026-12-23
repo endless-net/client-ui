@@ -293,20 +293,26 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
         !ended;
   }
 
+  bool get requiresCode =>
+      snapshot?.phase ==
+      api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP;
+  bool get canStart =>
+      requiresCode ||
+      snapshot?.phase ==
+          api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START;
   Future<void> _start() async {
-    if (busy ||
-        ended ||
-        snapshot?.phase !=
-            api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP) {
+    if (busy || ended || !canStart) {
       return;
     }
     final login = username.text.trim();
     if ((!assistance && login.isEmpty) ||
-        code.text.length != 6 ||
+        (requiresCode && code.text.length != 6) ||
         (isSsh && keyFile == null) ||
         (!assistance && !isSsh && !validLocalLogin(login, password.text))) {
       setState(
-        () => problem = assistance
+        () => problem = !requiresCode
+            ? 'Заполните данные входа.'
+            : assistance
             ? 'Введите шестизначный код TOTP.'
             : 'Заполните данные входа и шестизначный код TOTP.',
       );
@@ -336,11 +342,13 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
       final otp = code.text;
       code.clear();
       confirmationSent = true;
-      await rpc.verify(
-        api.SubmitRemoteAccessCodeRequest(view: view, totpCode: otp),
-        widget.timeout,
-      );
-      if (!mounted || ended) return;
+      if (requiresCode) {
+        await rpc.verify(
+          api.SubmitRemoteAccessCodeRequest(view: view, totpCode: otp),
+          widget.timeout,
+        );
+        if (!mounted || ended) return;
+      }
       api.RemoteAccessSnapshot issued;
       try {
         issued = await rpc.activate(view, widget.timeout);
@@ -585,9 +593,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
                     ? 'Передача на этом компьютере остановлена. Ожидается подтверждение остановки сеанса.'
                     : remoteStatus(s),
               ),
-            if (!ended &&
-                s?.phase ==
-                    api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP)
+            if (!ended && canStart)
               Expanded(
                 child: ListView(
                   children: [
@@ -632,24 +638,29 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
                               : 'Пароль локальной учётной записи',
                         ),
                       ),
-                    TextField(
-                      controller: code,
-                      enabled: !busy,
-                      obscureText: true,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
-                      ],
-                      decoration: const InputDecoration(
-                        labelText: 'Код TOTP EndlessNet',
+                    if (requiresCode)
+                      TextField(
+                        controller: code,
+                        enabled: !busy,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(6),
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: 'Код TOTP EndlessNet',
+                        ),
                       ),
-                    ),
                     FilledButton(
                       onPressed: busy ? null : _start,
-                      child: const Text('Подтвердить и подключиться'),
+                      child: Text(
+                        requiresCode
+                            ? 'Подтвердить и подключиться'
+                            : 'Подключиться',
+                      ),
                     ),
                   ],
                 ),
@@ -726,6 +737,8 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
 
 String remoteStatus(api.RemoteAccessSnapshot s) {
   final phase = switch (s.phase) {
+    api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START =>
+      'Можно подключиться',
     api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP =>
       'Ожидается подтверждение запуска',
     api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AUTHORIZED =>

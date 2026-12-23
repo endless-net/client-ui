@@ -374,10 +374,7 @@ final class RemoteMcpController {
   }
 
   Future<Json> _start(_Attempt a, Json args) async {
-    if (a.starting ||
-        a.started ||
-        a.snapshot.phase !=
-            api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP) {
+    if (a.starting || a.started || !a.canStart) {
       return {'error': 'newAttemptRequired'};
     }
     if (available?.call(a.target.protocol) == false) {
@@ -389,16 +386,21 @@ final class RemoteMcpController {
     if (!a.vnc && !validLocalLogin(user, password)) {
       return {'error': 'localWindowsLoginRequired'};
     }
+    if (a.requiresCode != args.containsKey('totp')) {
+      return {'error': a.requiresCode ? 'totpRequired' : 'unexpectedTotp'};
+    }
     a.starting = a.started = true;
     try {
-      await client.remoteAccess.verify(
-        api.SubmitRemoteAccessCodeRequest(
-          view: a.view,
-          totpCode: args['totp'] as String,
-        ),
-        timeout,
-      );
-      if (!a.current || a.stopped) return {'error': 'accessRevoked'};
+      if (a.requiresCode) {
+        await client.remoteAccess.verify(
+          api.SubmitRemoteAccessCodeRequest(
+            view: a.view,
+            totpCode: args['totp'] as String,
+          ),
+          timeout,
+        );
+        if (!a.current || a.stopped) return {'error': 'accessRevoked'};
+      }
       api.RemoteAccessSnapshot issued;
       try {
         issued = await client.remoteAccess.activate(a.view, timeout);
@@ -650,7 +652,15 @@ final class _Attempt {
     }
   }
 
+  bool get requiresCode =>
+      snapshot.phase ==
+      api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP;
+  bool get canStart =>
+      requiresCode ||
+      snapshot.phase ==
+          api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START;
   Json state() => {
+    if (canStart) 'totpRequired': requiresCode,
     'attemptId': view.attemptId,
     'sessionId': snapshot.sessionId,
     'nodeId': target.nodeId,
