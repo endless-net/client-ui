@@ -855,6 +855,41 @@ void main() {
       );
     },
   );
+  testWidgets('empty peer list does not imply an access restriction', (
+    tester,
+  ) async {
+    final client = _NetworkPeers();
+    final pending = client.delayed = Completer<api.ListPeersResponse>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NetworkPeerList(
+            table: true,
+            client: client,
+            timeout: const Duration(seconds: 1),
+            status: api.Status(
+              activeProfileId: 'active-profile',
+              metadata: client.metadata,
+              agent: api.AgentStatus(mapRevision: client.mapRevision),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Список устройств пуст.'), findsNothing);
+    pending.complete(
+      api.ListPeersResponse(
+        snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
+        mapRevision: client.mapRevision,
+        page: api.PageResponse(metadata: client.metadata),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Список устройств пуст.'), findsOneWidget);
+    expect(find.textContaining('недоступны'), findsNothing);
+    expect(find.text('Повторить'), findsNothing);
+  });
+
   testWidgets('device cards show presence beside the matching name', (
     tester,
   ) async {

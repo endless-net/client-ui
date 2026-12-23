@@ -614,8 +614,8 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             onPressed: () => _request(''),
             child: const Text('Повторить'),
           ),
-        ] else if (_peers.isEmpty && _hasCurrentPeerList)
-          const Text('Вам пока недоступны другие устройства в этой сети.')
+        ] else if (_peers.isEmpty && _hasCurrentPeerList && _nextPage.isEmpty)
+          const Text('Список устройств пуст.')
         else if (_nextPage.isNotEmpty)
           TextButton(
             onPressed: _loading || !_hasCurrentPeerList
