@@ -22,7 +22,7 @@ import '../enrollment/controller.dart';
 import '../enrollment/server_trust_controller.dart';
 import 'launch_config.dart';
 
-// Own UI resource boundaries; production uses the verified Windows adapters.
+// Own UI resource boundaries; production selects the native platform adapter.
 // Test implementations do not participate in main's platform selection.
 final class UiClientConnection {
   UiClientConnection(
@@ -79,7 +79,7 @@ final class UiSession {
       connectivity = ConnectivityController(
         client: _connection.connectivity,
         expectedContractSha256: config.contractSha256,
-        expectedInstanceId: config.pipe.instanceId,
+        expectedInstanceId: config.instanceId,
         readTimeout: config.rpcTimeout,
       ),
       sessionLogin =
@@ -89,7 +89,7 @@ final class UiSession {
               client: _connection.client as SessionLoginClient,
               store: _storage.store as SessionLoginCorrelationStore,
               expectedContractSha256: config.contractSha256,
-              expectedInstanceId: config.pipe.instanceId,
+              expectedInstanceId: config.instanceId,
               timeout: config.rpcTimeout,
               now: DateTime.now,
             )
@@ -101,7 +101,7 @@ final class UiSession {
               client: _connection.client as RevocationClient,
               store: _storage.store as RevocationCorrelationStore,
               expectedContractSha256: config.contractSha256,
-              expectedInstanceId: config.pipe.instanceId,
+              expectedInstanceId: config.instanceId,
               timeout: config.rpcTimeout,
             )
           : null {

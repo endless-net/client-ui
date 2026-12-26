@@ -466,7 +466,7 @@ class _MainAppState extends State<MainApp> {
       return null;
     }
     if (page != null &&
-        page.page.metadata.instanceId != session.config.pipe.instanceId) {
+        page.page.metadata.instanceId != session.config.instanceId) {
       throw ClientCallFailure.protocol();
     }
     return page;
@@ -490,7 +490,7 @@ class _MainAppState extends State<MainApp> {
         profileId.isNotEmpty &&
         session.enrollment.profile?.id == profileId;
     final connectivity = session?.connectivity;
-    final serviceInstanceId = session?.config.pipe.instanceId;
+    final serviceInstanceId = session?.config.instanceId;
     final status = connectivity?.fresh == true ? connectivity?.snapshot : null;
     final sender = _reportSender;
     ReportContent? content;
@@ -609,8 +609,7 @@ class _MainAppState extends State<MainApp> {
           return {'error': 'sessionChanged'};
         }
         if (response == null) return {'error': 'clientLogsUnavailable'};
-        if (response.page.metadata.instanceId !=
-            session.config.pipe.instanceId) {
+        if (response.page.metadata.instanceId != session.config.instanceId) {
           return {'error': 'clientInstanceChanged'};
         }
         return {
@@ -798,7 +797,7 @@ class _MainAppState extends State<MainApp> {
                 builder: (_) => ManagedSettingsScreen(
                   client: client,
                   profileId: session.settingsProfileId,
-                  instanceId: session.config.pipe.instanceId,
+                  instanceId: session.config.instanceId,
                   timeout: session.config.rpcTimeout,
                 ),
               ),
@@ -1014,7 +1013,7 @@ bool _canRetrySession(Object error) => switch (error) {
 String _safeProblem(Object error) => switch (error) {
   UiConfigurationFailure(:final problem) => switch (problem) {
     UiConfigurationProblem.unsupportedPlatform =>
-      'Регистрация в этой поставке доступна только в Windows.',
+      'Регистрация недоступна на этой платформе.',
     UiConfigurationProblem.missing => 'Служба EndlessNet не обнаружена или ещё не запущена. Установите EndlessNet либо запустите службу и повторите подключение.',
     UiConfigurationProblem.busy =>
       'Файл настроек занят. Повторите подключение позже.',

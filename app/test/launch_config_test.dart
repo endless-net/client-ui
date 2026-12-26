@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:endlessnet_client_api/client_api.dart' as api;
+import 'package:endlessnet_client_ui/app/macos_runtime_platform.dart';
+
 import 'package:endlessnet_client_ui/app/launch_config.dart';
 import 'package:endlessnet_client_ui/client/contract_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +30,42 @@ UiLaunchConfig decode(
 );
 
 void main() {
+  test('macOS requires kernel root credentials before RPC', () {
+    expect(macOSRootPeer(Uint8List(7)), isFalse);
+    expect(macOSRootPeer(Uint8List(76)), isTrue);
+    expect(macOSRootPeer(Uint8List(76)..[4] = 1), isFalse);
+    expect(macOSRootPeer(Uint8List(76)..[0] = 1), isFalse);
+  });
+  test('macOS binds a single daemon instance and the pinned API', () {
+    const id = '34b5fbe6-9641-4c73-8ae4-974123fa2e52';
+    expect(
+      () => UiLaunchConfig.macOS('invalid'),
+      throwsA(isA<UiConfigurationFailure>()),
+    );
+    final config = UiLaunchConfig.macOS(id);
+    final runtime = api.RuntimeInfo(
+      instanceId: id,
+      protocol: 'endlessnet-client-ipc',
+      contractSha256: clientContractSha256,
+      build: api.BuildIdentity(platform: api.Platform.PLATFORM_MACOS),
+    );
+    verifyMacOSRuntime(runtime, config);
+    for (final invalid in [
+      api.RuntimeInfo.fromBuffer(runtime.writeToBuffer())
+        ..instanceId = 'changed',
+      api.RuntimeInfo.fromBuffer(runtime.writeToBuffer())
+        ..contractSha256 = 'bad',
+      api.RuntimeInfo.fromBuffer(runtime.writeToBuffer())..ipcVersion = 1,
+      api.RuntimeInfo.fromBuffer(runtime.writeToBuffer())
+        ..build.platform = api.Platform.PLATFORM_WINDOWS,
+    ]) {
+      expect(
+        () => verifyMacOSRuntime(invalid, config),
+        throwsA(isA<UiConfigurationFailure>()),
+      );
+    }
+  });
+
   test('installed policy uses the current runtime instance on each read', () {
     final policy = launchValues()
       ..remove('instance_id')

@@ -24,14 +24,33 @@ final class UiConfigurationFailure implements Exception {
 // must verify its file authority before calling decode. No production defaults.
 final class UiLaunchConfig {
   UiLaunchConfig._(
-    this.pipe,
+    WindowsPipeConfig pipe,
     this.controlOrigin,
     this.rpcTimeout,
     this.pollInterval,
     this.journalMaxBytes,
     this.failureMaxBytes,
-  );
-  final WindowsPipeConfig pipe;
+  ) : _pipe = pipe,
+      instanceId = pipe.instanceId;
+
+  UiLaunchConfig.macOS(this.instanceId)
+    : _pipe = null,
+      controlOrigin = 'https://api.endlessnet.ru',
+      rpcTimeout = const Duration(seconds: 30),
+      pollInterval = const Duration(seconds: 2),
+      journalMaxBytes = 1024 * 1024,
+      failureMaxBytes = 65536 {
+    if (!RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+        ).hasMatch(instanceId) ||
+        instanceId == '00000000-0000-0000-0000-000000000000') {
+      throw const UiConfigurationFailure(UiConfigurationProblem.untrusted);
+    }
+  }
+
+  final String instanceId;
+  final WindowsPipeConfig? _pipe;
+  WindowsPipeConfig get pipe => _pipe ?? (throw const UiConfigurationFailure());
   final String controlOrigin;
   final Duration rpcTimeout;
   final Duration pollInterval;

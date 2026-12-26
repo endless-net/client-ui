@@ -84,6 +84,8 @@ publisher fixtures — границы выпуска/архивов. Испол�
 
 ```bash
 go run ./scripts/ci build --target linux-amd64
+go run ./scripts/ci build --target darwin-amd64
+go run ./scripts/ci build --target darwin-arm64
 go run ./scripts/ci build --target windows-amd64
 go run ./scripts/ci build --target android-universal
 ```
@@ -91,10 +93,14 @@ go run ./scripts/ci build --target android-universal
 Linux baseline — Ubuntu 26.04 с clang, cmake, ninja, pkg-config, GTK3 и C++ headers.
 Windows требует Visual Studio Desktop development with C++. Windows PE и Linux ELF проверяются по headers.
 Для Android перед сборкой выполните `bash app/native/android/build.sh` на Linux с Android NDK r28c.
-Для Mac с Apple Silicon CI собирает интерфейс командой `go run ./scripts/ci build --target darwin-arm64`.
-Архив содержит только UI. Для подключения нужна служба Client, которая пока не поддерживает macOS.
-Сборка для Intel отключена.
-Архив содержит весь Flutter bundle с библиотеками и assets, а не один executable.
+Для macOS выберите `darwin-amd64` на Intel или `darwin-arm64` на Apple Silicon.
+Сборка проверяет архитектуру через `lipo` и упаковывает приложение `.app`
+вместе с библиотеками и ресурсами. Установите службу из архива Client той же
+архитектуры командой `bash install.sh` от своего пользователя macOS.
+Запустите `endlessnet_client_ui.app`, подтвердите вход в браузере и проверьте
+состояние соединения. Приложение использует Unix-сокет службы, проверяет
+UID сервера, версию IPC и контракт. Это сборка для прямой установки вне
+App Store. Подпись Developer ID и нотариализация в неё не входят.
 
 Выходы находятся в `.artifacts/`: архив, SHA256 и source/tool identity.
 Наличие локальных изменений записывается в identity; такой архив нельзя опубликовать.
@@ -107,10 +113,11 @@ Tracked plugin registrants используют LF по `.gitattributes`, как
 ## CI и выпуск
 
 Автономный public workflow не читает Service Kit и приватный workspace.
-GitHub-hosted runners собирают Windows amd64, Linux amd64 и Android для двух ABI.
+GitHub-hosted runners собирают Windows amd64, Linux amd64, macOS amd64 и arm64,
+а также Android для двух ABI.
 Branch, PR и manual validation сохраняют только Actions artifacts.
 
-Push обычного `v0.MINOR.PATCH` после checks и всех native builds публикует два
+Push обычного `v0.MINOR.PATCH` после checks и всех native builds публикует четыре
 настольных архива, MSI, APK, `checksums.txt`, `source.json` и автоматические notes. Helper сверяет peeled
 remote tag с exact source commit. Частичный upload остаётся draft; повтор дополняет
 только недостающие идентичные assets. Конфликт bytes, перемещённый tag и отсутствие

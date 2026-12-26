@@ -116,7 +116,7 @@ Future<api.Profile> readActiveProfile(
   final status = await client
       .status(config.rpcTimeout)
       .timeout(config.rpcTimeout);
-  if (status.metadata.instanceId != config.pipe.instanceId ||
+  if (status.metadata.instanceId != config.instanceId ||
       status.metadata.revision.isZero) {
     throw ClientCallFailure.protocol();
   }
