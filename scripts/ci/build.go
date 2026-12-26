@@ -154,6 +154,14 @@ func (r runner) build(ctx context.Context, p profile, key, out string) error {
 		if len(bundles) != 1 {
 			return errors.New("expected one macOS app bundle")
 		}
+		// This local signature seals the Flutter frameworks for testing on
+		// Apple Silicon. It carries no Developer ID or notarization.
+		if err := r.exec(ctx, app, nil, "codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", bundles[0]); err != nil {
+			return err
+		}
+		if err := r.exec(ctx, app, nil, "codesign", "--verify", "--deep", "--strict", bundles[0]); err != nil {
+			return err
+		}
 		include = filepath.Base(bundles[0])
 		binary = filepath.Join(bundles[0], "Contents/MacOS/endlessnet_client_ui")
 	}

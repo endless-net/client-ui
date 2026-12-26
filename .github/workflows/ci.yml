@@ -176,6 +176,29 @@ jobs:
             test -n "${ENDLESSNET_DIAGNOSTICS_ORIGIN:-}" || { echo '::error::Windows releases require the Diagnostics HTTPS origin'; exit 1; }
           fi
           go run ./scripts/ci build --target "$BUILD_TARGET"
+      - name: Start the packaged macOS UI against an isolated enrollment fixture
+        if: runner.os == 'macOS' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: app
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/ui-test"
+          tar -xzf ../.artifacts/*.tar.gz -C "$RUNNER_TEMP/ui-test"
+          bundle="$RUNNER_TEMP/ui-test/endlessnet_client_ui.app"
+          codesign --verify --deep --strict "$bundle"
+          sudo env ENDLESSNET_RUNNER_FIXTURE=1 "$RUNNER_TEMP/flutter/bin/cache/dart-sdk/bin/dart" --packages=.dart_tool/package_config.json tool/macos_smoke.dart &
+          fixture=$!
+          for _ in {1..30}; do
+            kill -0 "$fixture"
+            if test -r /private/var/run/endlessnet-client/instance; then break; fi
+            sleep 1
+          done
+          test -r /private/var/run/endlessnet-client/instance
+          "$bundle/Contents/MacOS/endlessnet_client_ui" &
+          ui=$!
+          trap 'kill "$ui" 2>/dev/null || true' EXIT
+          wait "$fixture"
+          kill -0 "$ui"
+          test -s "$HOME/Library/Application Support/EndlessNet/correlation"
       - name: Windows native unit tests
         if: runner.os == 'Windows' && github.ref_type != 'tag'
         shell: pwsh
