@@ -81,6 +81,7 @@ class NetworkPeerList extends StatefulWidget {
     required this.timeout,
     required this.status,
     this.remoteProtocols = const {},
+    this.sessionRecovery,
     this.table = false,
     this.mobile = false,
     this.mobileMenu,
@@ -99,6 +100,7 @@ class NetworkPeerList extends StatefulWidget {
   final Duration timeout;
   final api.Status status;
   final Set<api.RemoteAccessProtocol> remoteProtocols;
+  final WidgetBuilder? sessionRecovery;
 
   @override
   State<NetworkPeerList> createState() => _NetworkPeerListState();
@@ -197,6 +199,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
       status: widget.status,
       timeout: widget.timeout,
       protocols: widget.remoteProtocols,
+      sessionRecovery: widget.sessionRecovery,
     );
   }
 

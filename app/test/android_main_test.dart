@@ -1,6 +1,14 @@
 import 'dart:async';
 
 import 'package:endlessnet_client_ui/android_main.dart';
+import 'package:endlessnet_client_ui/client/remote_access_client.dart';
+import 'package:endlessnet_client_ui/remote_access/remote_page.dart';
+import 'package:grpc/grpc.dart' as grpc;
+import 'package:endlessnet_client_ui/client/contract_identity.dart';
+import 'package:endlessnet_client_ui/client/session_login_client.dart';
+import 'package:endlessnet_client_ui/client/session_login_correlation.dart';
+import 'package:endlessnet_client_ui/session_login/android_recovery.dart';
+import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart';
 import 'package:flutter/material.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
 import 'package:endlessnet_client_ui/dashboard/device_name.dart';
@@ -8,7 +16,255 @@ import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _Phone
+    implements RemoteAccessClient, RemoteAccessRequests, SessionLoginClient {
+  final current = api.Status(
+    metadata: api.SnapshotMetadata(
+      instanceId: 'client',
+      revision: api.SnapshotMetadata().revision + 1,
+    ),
+    activeProfileId: 'profile',
+    nodeId: 'phone',
+    accountId: 'account',
+    network: api.Network(id: 'network'),
+    agent: api.AgentStatus(
+      snapshotState: api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT,
+    ),
+  );
+  final pages = <String>[];
+  Object? failure;
+  api.SessionLoginAttempt? attempt;
+  SessionLoginCorrelation? saved;
+
+  @override
+  Future<api.RuntimeInfo> runtimeInfo(Duration timeout) async =>
+      api.RuntimeInfo(
+        instanceId: 'client',
+        protocol: 'endlessnet-client-ipc',
+        contractSha256: clientContractSha256,
+        callerAccess: api.Access.ACCESS_OWNER,
+        capabilities: [
+          api.CapabilityStatus(
+            capability: api.Capability.CAPABILITY_SESSION_LOGIN,
+            restriction: api.Restriction(
+              availability: api.Availability.AVAILABILITY_AVAILABLE,
+            ),
+          ),
+        ],
+      );
+
+  @override
+  Future<api.GetSessionResponse> session(
+    api.GetSessionRequest request,
+    Duration timeout,
+  ) async => api.GetSessionResponse(
+    metadata: current.metadata,
+    session: attempt?.hasSession() == true
+        ? attempt!.session
+        : api.Session(state: api.SessionState.SESSION_STATE_EXPIRED),
+    loginAttempt: attempt,
+  );
+
+  @override
+  Future<api.SessionLoginAttempt> startSessionLogin(
+    api.StartSessionLoginRequest request,
+    Duration timeout,
+  ) async {
+    expect(request.requestId, saved?.requestId);
+    expect(request.profile.profileId, current.activeProfileId);
+    expect(request.mutation.expectedRevision, current.metadata.revision);
+    final now = DateTime.now().toUtc();
+    final deadline = Timestamp.fromDateTime(
+      now.add(const Duration(minutes: 5)),
+    );
+    return attempt = api.SessionLoginAttempt(
+      profileId: request.profile.profileId,
+      attemptId: 'login',
+      requestId: request.requestId,
+      purpose: request.purpose,
+      createdAt: Timestamp.fromDateTime(now),
+      deadline: deadline,
+      metadata: current.metadata,
+      pollAfterSeconds: 1,
+      phase: api.SessionLoginPhase.SESSION_LOGIN_PHASE_AWAITING_CONFIRMATION,
+      browserAction: api.SessionLoginBrowserAction(
+        verificationUrl: 'https://admin.endlessnet.ru/native-login/check',
+        expiresAt: deadline,
+      ),
+    );
+  }
+
+  bool empty = false;
+  bool changed = false;
+
+  @override
+  RemoteAccessRequests get remoteAccess => this;
+
+  @override
+  Future<api.Status> status(Duration timeout) async =>
+      changed ? api.Status(activeProfileId: 'other') : current;
+
+  @override
+  Future<api.ListRemoteAccessOptionsResponse> options(
+    api.ListRemoteAccessOptionsRequest request,
+    Duration timeout,
+  ) async {
+    expect(request.targetNodeId, 'pc');
+    expect(request.profile.profileId, 'profile');
+    pages.add(request.pageToken);
+    if (empty) return api.ListRemoteAccessOptionsResponse();
+    if (request.pageToken.isNotEmpty) {
+      if (failure != null) throw failure!;
+      return api.ListRemoteAccessOptionsResponse();
+    }
+    return api.ListRemoteAccessOptionsResponse(
+      nextPageToken: 'next',
+      options: [
+        api.RemoteAccessTarget(
+          nodeId: 'pc',
+          accountId: 'account',
+          networkId: 'network',
+          protocol: api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+          port: 3389,
+        ),
+      ],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  testWidgets('Android RDP resumes a bound login without enrolling', (
+    tester,
+  ) async {
+    const channel = MethodChannel('net.endlessnet/client');
+    final phone = _Phone();
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      switch (call.method) {
+        case 'readSessionRequest':
+          return phone.saved?.encode();
+        case 'saveSessionRequest':
+          phone.saved = SessionLoginCorrelation.decode(
+            call.arguments as Uint8List,
+          );
+          return null;
+        case 'openSessionLogin':
+          expect(
+            call.arguments,
+            'https://admin.endlessnet.ru/native-login/check',
+          );
+          return null;
+        default:
+          fail('unexpected action');
+      }
+    });
+    Widget recovery() => MaterialApp(
+      home: Scaffold(
+        body: AndroidSessionRecovery(
+          client: phone,
+          channel: channel,
+          status: phone.current,
+        ),
+      ),
+    );
+    await tester.pumpWidget(recovery());
+    await tester.pumpAndSettle();
+    expect(phone.attempt, isNull);
+    await tester.tap(find.text('Войти снова'));
+    await tester.pumpAndSettle();
+    expect(phone.saved?.nodeId, 'phone');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(recovery());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Открыть подтверждение входа'));
+    await tester.pumpAndSettle();
+    expect(calls.where((m) => m == 'saveSessionRequest'), hasLength(1));
+    expect(calls.last, 'openSessionLogin');
+    phone.attempt!
+      ..clearBrowserAction()
+      ..phase = api.SessionLoginPhase.SESSION_LOGIN_PHASE_SUCCEEDED
+      ..pollAfterSeconds = 0
+      ..session = api.Session(
+        state: api.SessionState.SESSION_STATE_ACTIVE,
+        expiresAt: Timestamp.fromDateTime(
+          DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Вход подтверждён'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  for (final (failure, message, login) in [
+    (
+      const grpc.GrpcError.unauthenticated('client.remote.session_required'),
+      'Нужен повторный вход',
+      true,
+    ),
+    (
+      const grpc.GrpcError.permissionDenied('private'),
+      'Доступ к этой машине запрещён',
+      false,
+    ),
+    (
+      const grpc.GrpcError.unavailable('private'),
+      'Сервис проверки доступа недоступен',
+      false,
+    ),
+    (
+      const grpc.GrpcError.unauthenticated('private'),
+      'Не удалось подтвердить список',
+      false,
+    ),
+  ]) {
+    testWidgets('Android RDP · $message', (tester) async {
+      final phone = _Phone()..failure = failure;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RemoteMachineActions(
+              client: phone,
+              peer: api.Peer(id: 'pc'),
+              status: phone.current,
+              timeout: const Duration(seconds: 12),
+              protocols: const {
+                api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+              },
+              sessionRecovery: (_) => const Text('Войти снова'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Удалённый доступ'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(message), findsOneWidget);
+      expect(find.text('Войти снова'), login ? findsOneWidget : findsNothing);
+      expect(find.textContaining('private'), findsNothing);
+      expect(find.text('Открыть RDP'), findsNothing);
+      phone.failure = null;
+      phone.changed = !login;
+      await tester.tap(find.text('Проверить доступ снова'));
+      await tester.pumpAndSettle();
+      expect(phone.pages, login ? ['', 'next', '', 'next'] : ['', 'next']);
+      expect(find.text('Открыть RDP'), login ? findsOneWidget : findsNothing);
+      if (!login) {
+        phone.changed = false;
+        phone.empty = true;
+        await tester.tap(find.text('Проверить доступ снова'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('нет доступных подключений'),
+          findsOneWidget,
+        );
+      }
+    });
+  }
   testWidgets('Quota refusal clears browser action and offers explicit retry', (
     tester,
   ) async {

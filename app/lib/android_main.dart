@@ -13,6 +13,8 @@ import 'app/managed_settings_screen.dart';
 import 'dashboard/peer_list.dart';
 import 'dashboard/device_name.dart';
 import 'client/connectivity_client.dart';
+import 'client/grpc_enrollment_client.dart';
+import 'session_login/android_recovery.dart';
 import 'client/remote_access_client.dart';
 import 'client/file_transfer_client.dart';
 
@@ -25,8 +27,25 @@ class _AndroidSettings
         SharedFolderClient {
   grpc.ClientChannel? _remote;
   @override
-  RemoteAccessRequests get remoteAccess =>
-      PipeRemoteAccess(api.ClientServiceClient(_remote!));
+  RemoteAccessRequests get remoteAccess => _rpcClient.remoteAccess;
+
+  GrpcEnrollmentClient get _rpcClient {
+    final socket = _remote;
+    if (socket == null) throw const grpc.GrpcError.unavailable();
+    return GrpcEnrollmentClient(
+      api.ClientServiceClient(socket),
+      maxFailureBytes: 65536,
+    );
+  }
+
+  Widget recovery(api.Status status) {
+    if (_remote == null) return const Text('Подключитесь к EndlessNet заново.');
+    return AndroidSessionRecovery(
+      client: _rpcClient,
+      channel: channel,
+      status: status,
+    );
+  }
 
   Future<void> attach() async {
     if (_remote != null) return;
@@ -697,6 +716,7 @@ class _AndroidClientState extends State<AndroidClient> {
                   mobile: true,
                   mobileMenu: networkMenu,
                   showRdp: showRdp,
+                  sessionRecovery: (_) => client.recovery(current),
                   remoteProtocols: client._remote == null
                       ? const {}
                       : const {

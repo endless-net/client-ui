@@ -52,6 +52,45 @@ class MainActivity : FlutterActivity() {
                 "pickDocument" -> documents.pick(result)
                 "saveDocument" -> documents.save(call.argument<String>("path"), result)
                 "remoteSocket" -> result.success(if (rdpReady) File(noBackupFilesDir, "enrollment/rdp.sock").path else null)
+                "readSessionRequest" -> {
+                    val file = android.util.AtomicFile(File(noBackupFilesDir, "session-request"))
+                    try {
+                        result.success(file.readFully())
+                    } catch (_: java.io.FileNotFoundException) {
+                        result.success(null)
+                    } catch (_: java.io.IOException) {
+                        result.error("request_unavailable", null, null)
+                    }
+                }
+                "saveSessionRequest" -> {
+                    val bytes = call.arguments as ByteArray
+                    val file = android.util.AtomicFile(File(noBackupFilesDir, "session-request"))
+                    try {
+                        val stream = file.startWrite()
+                        try {
+                            stream.write(bytes)
+                            file.finishWrite(stream)
+                        } catch (e: java.io.IOException) {
+                            file.failWrite(stream)
+                            throw e
+                        }
+                        check(file.readFully().contentEquals(bytes))
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("request_unavailable", null, null)
+                    }
+                }
+                "openSessionLogin" -> {
+                    val url = Uri.parse(call.arguments as String)
+                    if (url.scheme == "https" && url.encodedAuthority == "admin.endlessnet.ru" &&
+                        url.query == null && url.fragment == null && url.pathSegments.size == 2 &&
+                        url.pathSegments.first() == "native-login" &&
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }.isSuccess) {
+                        result.success(null)
+                    } else {
+                        result.error("browser_unavailable", null, null)
+                    }
+                }
                 "readPin", "replacePin" -> {
                     val scope = call.argument<String>("scope")
                     val value = call.argument<String>("value")

@@ -7,6 +7,7 @@ import 'package:file_selector_windows/file_selector_windows.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:grpc/grpc.dart' as grpc;
 import 'package:xterm/xterm.dart';
 
 import '../client/remote_access_client.dart';
@@ -50,13 +51,67 @@ class RemoteMachineActions extends StatelessWidget {
     required this.status,
     required this.timeout,
     required this.protocols,
+    this.sessionRecovery,
   });
   final RemoteAccessClient client;
   final api.Peer peer;
   final api.Status status;
   final Duration timeout;
   final Set<api.RemoteAccessProtocol> protocols;
+  final WidgetBuilder? sessionRecovery;
+
+  Widget _failure(BuildContext context, Object? error, VoidCallback retry) {
+    final code = switch (error) {
+      grpc.GrpcError() => error.code,
+      TimeoutException() ||
+      SocketException() ||
+      PlatformException() => grpc.StatusCode.unavailable,
+      _ => null,
+    };
+    final login =
+        error is grpc.GrpcError &&
+        error.code == grpc.StatusCode.unauthenticated &&
+        error.message == 'client.remote.session_required';
+    final message = login
+        ? 'Нужен повторный вход в EndlessNet. Регистрация устройства сохранена.'
+        : switch (code) {
+            grpc.StatusCode.permissionDenied =>
+              'Доступ к этой машине запрещён.',
+            grpc.StatusCode.unavailable || grpc.StatusCode.deadlineExceeded => 'Сервис проверки доступа недоступен. Проверьте подключение к EndlessNet.',
+            _ => 'Не удалось подтвердить список подключений. Откройте карточку заново.',
+          };
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(message),
+          if (login && sessionRecovery != null) sessionRecovery!(context),
+          TextButton(
+            onPressed: retry,
+            child: const Text('Проверить доступ снова'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _checkContext() async {
+    if (sessionRecovery == null) return;
+    final fresh = await client.status(timeout);
+    if (fresh.metadata.instanceId != status.metadata.instanceId ||
+        fresh.activeProfileId != status.activeProfileId ||
+        fresh.nodeId != status.nodeId ||
+        fresh.accountId != status.accountId ||
+        fresh.network.id != status.network.id ||
+        fresh.agent.snapshotState !=
+            api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT ||
+        fresh.agent.mapRevision != status.agent.mapRevision) {
+      throw StateError('remote context changed');
+    }
+  }
+
   Future<List<api.RemoteAccessTarget>> _options() async {
+    await _checkContext();
     final targets = <api.RemoteAccessTarget>[];
     final seen = <String>{};
     var cursor = '';
@@ -83,6 +138,7 @@ class RemoteMachineActions extends StatelessWidget {
       }
       cursor = page.nextPageToken;
     } while (cursor.isNotEmpty);
+    await _checkContext();
     return targets;
   }
 
@@ -91,49 +147,62 @@ class RemoteMachineActions extends StatelessWidget {
     tooltip: 'Удалённый доступ',
     icon: const Icon(Icons.desktop_windows_outlined),
     onPressed: () async {
-      final options = _options();
+      Future<List<api.RemoteAccessTarget>>? options;
       final selected = await showDialog<api.RemoteAccessTarget>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(peer.hostname.isEmpty ? peer.id : peer.hostname),
-          content: FutureBuilder<List<api.RemoteAccessTarget>>(
-            future: options,
-            builder: (context, value) {
-              if (value.hasError) {
-                return const Text('Не удалось проверить разрешения.');
-              }
-              if (!value.hasData) {
-                return const SizedBox(
-                  width: 160,
-                  child: LinearProgressIndicator(),
-                );
-              }
-              final items = value.requireData;
-              if (items.isEmpty) {
-                return const Text('Для этой машины нет доступных подключений.');
-              }
-              return SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final t in items)
-                      ListTile(
-                        title: Text(
-                          _assistance(t)
-                              ? protocolName(t)
-                              : 'Открыть ${protocolName(t)}',
-                        ),
-                        subtitle: Text(
-                          _assistance(t)
-                              ? 'Текущий экран Windows с согласия пользователя'
-                              : 'Порт ${t.port}',
-                        ),
-                        onTap: () => Navigator.pop(context, t),
+          content: StatefulBuilder(
+            builder: (context, update) =>
+                FutureBuilder<List<api.RemoteAccessTarget>>(
+                  future: options ??= _options(),
+                  builder: (context, value) {
+                    if (value.connectionState == ConnectionState.done &&
+                        value.hasError) {
+                      return _failure(
+                        context,
+                        value.error,
+                        () => update(() {
+                          options = null;
+                        }),
+                      );
+                    }
+                    if (value.connectionState != ConnectionState.done ||
+                        !value.hasData) {
+                      return const SizedBox(
+                        width: 160,
+                        child: LinearProgressIndicator(),
+                      );
+                    }
+                    final items = value.requireData;
+                    if (items.isEmpty) {
+                      return const Text(
+                        'Для этой машины нет доступных подключений.',
+                      );
+                    }
+                    return SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final t in items)
+                            ListTile(
+                              title: Text(
+                                _assistance(t)
+                                    ? protocolName(t)
+                                    : 'Открыть ${protocolName(t)}',
+                              ),
+                              subtitle: Text(
+                                _assistance(t)
+                                    ? 'Текущий экран Windows с согласия пользователя'
+                                    : 'Порт ${t.port}',
+                              ),
+                              onTap: () => Navigator.pop(context, t),
+                            ),
+                        ],
                       ),
-                  ],
+                    );
+                  },
                 ),
-              );
-            },
           ),
           actions: [
             TextButton(
