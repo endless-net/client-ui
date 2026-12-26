@@ -91,8 +91,9 @@ go run ./scripts/ci build --target android-universal
 Linux baseline — Ubuntu 26.04 с clang, cmake, ninja, pkg-config, GTK3 и C++ headers.
 Windows требует Visual Studio Desktop development with C++. Windows PE и Linux ELF проверяются по headers.
 Для Android перед сборкой выполните `bash app/native/android/build.sh` на Linux с Android NDK r28c.
-Сборки macOS amd64 и arm64 временно отключены. Для возврата синхронно обновите
-`.github/workflows/ci.yml`, `.ci/profile.json` и `targets` в `scripts/ci/main.go`.
+Для Mac с Apple Silicon CI собирает интерфейс командой `go run ./scripts/ci build --target darwin-arm64`.
+Архив содержит только UI. Для подключения нужна служба Client, которая пока не поддерживает macOS.
+Сборка для Intel отключена.
 Архив содержит весь Flutter bundle с библиотеками и assets, а не один executable.
 
 Выходы находятся в `.artifacts/`: архив, SHA256 и source/tool identity.

@@ -91,6 +91,8 @@ jobs:
         include:
           - target: linux-amd64
             runner: ubuntu-26.04
+          - target: darwin-arm64
+            runner: macos-15
           - target: windows-amd64
             runner: windows-2022
           - target: android-universal

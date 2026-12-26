@@ -6,6 +6,7 @@
   "artifacts": [
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-windows-amd64", "module": "app", "target": {"os": "windows", "arch": "amd64"}},
     {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-linux-amd64", "module": "app", "target": {"os": "linux", "arch": "amd64"}},
+    {"release": "runtime", "kind": "flutter-desktop", "name": "client-ui-darwin-arm64", "module": "app", "target": {"os": "darwin", "arch": "arm64"}},
     {"release": "runtime", "kind": "flutter-android", "name": "endlessnet-android", "module": "app", "target": {"os": "android", "arch": "universal"}}
   ]
 }
