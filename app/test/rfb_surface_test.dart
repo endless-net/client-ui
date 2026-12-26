@@ -92,6 +92,7 @@ class _Machine implements RemoteAccessClient, RemoteAccessRequests {
       targetServerName: 'desktop',
     );
     s.ensureAccessUntil().seconds = s.accessUntil.seconds + 2000000000;
+    s.ensureChallengeExpiresAt().seconds = s.accessUntil.seconds;
     return s;
   }
 
@@ -133,12 +134,13 @@ class _Machine implements RemoteAccessClient, RemoteAccessRequests {
   Future<api.RemoteAccessSnapshot> state(
     api.RemoteAccessView v,
     Duration timeout,
-  ) async => snapshot(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_STOPPED);
+  ) async =>
+      snapshot(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP);
   @override
   Future<api.RemoteAccessSnapshot> close(
     api.RemoteAccessView v,
     Duration timeout,
-  ) => state(v, timeout);
+  ) async => snapshot(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_STOPPED);
   void publish(api.RemoteAccessPhase phase) =>
       inbound.add(api.OpenRemoteAccessStreamResponse(state: snapshot(phase)));
 }
@@ -174,9 +176,13 @@ void main() {
         await tester.ensureVisible(action);
         await tester.tap(action);
         await tester.pumpAndSettle();
-        expect(find.byType(TextField), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        await tester.tap(find.text('Подключиться'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsOneWidget);
         await tester.enterText(find.byType(TextField), '123456');
-        await tester.tap(find.text('Подтвердить и подключиться'));
+        await tester.pump();
+        await tester.tap(find.text('Подтвердить'));
         await tester.pumpAndSettle();
         expect(machine.verified, isTrue);
         machine.publish(
@@ -209,6 +215,7 @@ void main() {
         expect(machine.inbound.hasListener, isFalse);
         unawaited(machine.inbound.close());
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
   }
 

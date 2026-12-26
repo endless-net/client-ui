@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:clock/clock.dart';
+import 'package:dartssh2/dartssh2.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_client_ui/client/remote_access_client.dart';
 import 'package:endlessnet_client_ui/mcp/protocol.dart';
@@ -10,8 +12,50 @@ import 'package:endlessnet_client_ui/mcp/remote_tools.dart';
 import 'package:endlessnet_client_ui/remote_access/host_trust.dart';
 import 'package:endlessnet_client_ui/remote_access/rdp_engine.dart';
 import 'package:endlessnet_client_ui/remote_access/remote_page.dart';
+// ignore: implementation_imports
+import 'package:file_selector_windows/src/messages.g.dart'
+    show FileDialogResult, FileSelectorApi;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:grpc/grpc.dart' as grpc;
+import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart';
+
+class _KeyFile extends Fake implements File {
+  final pem = OpenSSHEd25519KeyPair(
+    Uint8List(32),
+    Uint8List(64),
+    'fixture',
+  ).toPem();
+  @override
+  String get path => 'fixture';
+  @override
+  Uri get uri => Uri.file(path);
+  @override
+  Future<int> length() async => pem.length;
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) async => pem;
+}
+
+Future<void> _selectKey(WidgetTester tester) async {
+  const open = BasicMessageChannel<Object?>(
+    'dev.flutter.pigeon.file_selector_windows.FileSelectorApi.showOpenDialog',
+    FileSelectorApi.pigeonChannelCodec,
+  );
+  final messenger = tester.binding.defaultBinaryMessenger;
+  final key = _KeyFile();
+  messenger.setMockDecodedMessageHandler<Object?>(
+    open,
+    (_) async => [
+      FileDialogResult(paths: [key.path]),
+    ],
+  );
+  addTearDown(() => messenger.setMockDecodedMessageHandler(open, null));
+  await IOOverrides.runZoned(() async {
+    await tester.tap(find.text('Выбрать закрытый ключ SSH'));
+    await tester.pumpAndSettle();
+  }, createFile: (_) => key);
+}
 
 class _Pins implements RemotePins {
   String? value;
@@ -81,11 +125,17 @@ class _Rpc implements RemoteAccessRequests {
   api.RemoteAccessSnapshot snapshot = api.RemoteAccessSnapshot();
   final calls = <String>[];
   Completer<void>? verifyGate;
+  Completer<void>? activateGate;
+  api.SubmitRemoteAccessCodeRequest? submitted;
   Completer<api.RemoteAccessSnapshot>? prepareGate;
   Completer<api.RemoteAccessSnapshot>? closeGate;
   bool loseActivationReply = false;
   bool rejectTotp = false;
+  Object? verificationFailure;
+  Object? stateFailure;
   bool skipCode = false;
+  Duration lifetime = const Duration(minutes: 5);
+  api.RemoteAccessPhase? preparationPhase;
   int until = 2000000000;
   final replies = StreamController<api.OpenRemoteAccessStreamResponse>();
   StreamSubscription<api.OpenRemoteAccessStreamRequest>? subscription;
@@ -104,6 +154,7 @@ class _Rpc implements RemoteAccessRequests {
               ? ''
               : 'session',
           targetServerName: 'target.example',
+          challengeExpiresAt: Timestamp.fromDateTime(clock.now().add(lifetime)),
           phase: phase,
         )
         ..ensureAccessUntil().seconds =
@@ -132,9 +183,10 @@ class _Rpc implements RemoteAccessRequests {
     view = request.view;
     expect(request.mutation.expectedInstanceId, 'instance');
     snapshot = stateFor(
-      skipCode
-          ? api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START
-          : api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP,
+      preparationPhase ??
+          (skipCode
+              ? api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START
+              : api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP),
     );
     return prepareGate == null ? snapshot : await prepareGate!.future;
   }
@@ -145,7 +197,10 @@ class _Rpc implements RemoteAccessRequests {
     Duration timeout,
   ) async {
     calls.add('verify');
+    submitted = request;
+    expect(request.view, view);
     expect(request.totpCode, '123456');
+    if (verificationFailure case final failure?) throw failure;
     if (rejectTotp) throw StateError('private identity response');
     await verifyGate?.future;
   }
@@ -156,6 +211,7 @@ class _Rpc implements RemoteAccessRequests {
     Duration timeout,
   ) async {
     calls.add('activate');
+    await activateGate?.future;
     snapshot = stateFor(api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AUTHORIZED);
     if (loseActivationReply) throw StateError('lost reply');
     return snapshot;
@@ -167,6 +223,7 @@ class _Rpc implements RemoteAccessRequests {
     Duration timeout,
   ) async {
     calls.add('state');
+    if (stateFailure case final failure?) throw failure;
     return snapshot;
   }
 
@@ -218,7 +275,12 @@ class _Client implements RemoteAccessClient {
   @override
   RemoteAccessRequests get remoteAccess => rpc;
   @override
-  Future<api.Status> status(Duration timeout) async => current;
+  Future<api.Status> status(Duration timeout) async {
+    statusReads++;
+    return current;
+  }
+
+  int statusReads = 0;
 }
 
 Future<void> tick([int milliseconds = 40]) =>
@@ -264,40 +326,455 @@ void main() {
     await tick();
   }
 
+  Future<void> page(
+    WidgetTester tester, {
+    api.RemoteAccessProtocol protocol =
+        api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
+  }) async {
+    client.rpc.target
+      ..protocol = protocol
+      ..port = switch (protocol) {
+        api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH => 22,
+        api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP => 3389,
+        _ => 0,
+      };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RemoteAccessPage(
+          client: client,
+          target: client.rpc.target,
+          status: client.current,
+          timeout: const Duration(seconds: 1),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  final code = find.widgetWithText(TextField, 'Код TOTP EndlessNet');
+  Future<void> connect(WidgetTester tester) async {
+    await tester.tap(find.text('Подключиться'));
+    await tester.pumpAndSettle();
+  }
+
   for (final skip in [true, false]) {
     for (final protocol in [
       api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH,
       api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
       api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_VIEW,
+      api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_VNC_CONTROL,
     ]) {
       testWidgets('remote page $protocol skipCode=$skip', (tester) async {
         client.rpc.skipCode = skip;
-        client.rpc.target.protocol = protocol;
-        await tester.pumpWidget(
-          MaterialApp(
-            home: RemoteAccessPage(
-              client: client,
-              target: client.rpc.target,
-              status: client.current,
-              timeout: const Duration(seconds: 1),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Код TOTP EndlessNet'),
-          skip ? findsNothing : findsOneWidget,
-        );
-        expect(
-          find.text(skip ? 'Подключиться' : 'Подтвердить и подключиться'),
-          findsOneWidget,
-        );
-        expect(client.rpc.calls, isNot(contains('activate')));
+        await page(tester, protocol: protocol);
+        expect(code, findsNothing);
+        expect(client.rpc.calls, ['prepare']);
+        if (client.rpc.target.port != 0) {
+          await connect(tester);
+          expect(find.text('Заполните данные входа.'), findsOneWidget);
+          expect(code, findsNothing);
+          await tester.enterText(find.byType(TextField).first, 'operator');
+          if (client.rpc.target.port == 22) {
+            await _selectKey(tester);
+          } else {
+            await tester.enterText(
+              find.byType(TextField).last,
+              'test-password',
+            );
+          }
+        }
+        await connect(tester);
+        if (!skip) {
+          final dialog = find.byType(AlertDialog);
+          expect(find.descendant(of: dialog, matching: code), findsOneWidget);
+          for (final part in [
+            protocolName(client.rpc.target),
+            'target.example',
+            'account',
+            'network',
+            if (client.rpc.target.port != 0) '${client.rpc.target.port}',
+          ]) {
+            expect(
+              find.descendant(of: dialog, matching: find.textContaining(part)),
+              findsWidgets,
+            );
+          }
+          expect(client.rpc.calls, ['prepare']);
+          expect(client.statusReads, 1);
+          await tester.enterText(code, '123456');
+          await tester.pump();
+          await tester.tap(find.text('Подтвердить'));
+          await tester.pumpAndSettle();
+        }
+        expect(code, findsNothing);
+        expect(client.rpc.calls, [
+          'prepare',
+          if (!skip) ...['state', 'verify'],
+          'state',
+          'activate',
+          'open',
+        ]);
+        expect(client.statusReads, skip ? 3 : 4);
         await tester.pumpWidget(const SizedBox());
         await tester.pumpAndSettle();
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
     }
   }
+  final desktop = TargetPlatformVariant.only(TargetPlatform.windows);
+  final confirm = find.widgetWithText(FilledButton, 'Подтвердить');
+
+  Future<void> rdpForm(WidgetTester tester) async {
+    await page(tester);
+    await tester.enterText(find.byType(TextField).first, 'operator');
+    await tester.enterText(find.byType(TextField).at(1), 'test-password');
+  }
+
+  Future<void> prompt(WidgetTester tester) async {
+    await rdpForm(tester);
+    await connect(tester);
+    expect(code, findsOneWidget);
+    await tester.enterText(code, '123456');
+    await tester.pump();
+  }
+
+  for (final skip in [true, false]) {
+    testWidgets('Android RDP keeps inline confirmation skipCode=$skip', (
+      tester,
+    ) async {
+      client.rpc.skipCode = skip;
+      await rdpForm(tester);
+      if (skip) {
+        expect(code, findsNothing);
+        await connect(tester);
+      } else {
+        expect(code, findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+        await tester.enterText(code, '123456');
+        await tester.tap(find.text('Подтвердить и подключиться'));
+        await tester.pumpAndSettle();
+      }
+      expect(client.rpc.calls, [
+        'prepare',
+        if (!skip) ...['state', 'verify'],
+        'state',
+        'activate',
+        'open',
+      ]);
+      expect(client.statusReads, skip ? 3 : 4);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('replacing the profile removes the prompt without submitting', (
+    tester,
+  ) async {
+    await prompt(tester);
+    final input = tester.widget<TextField>(code).controller!;
+    client.current = client.current.deepCopy()..activeProfileId = 'changed';
+    await page(tester);
+    expect(input.text, isEmpty);
+    expect(code, findsNothing);
+    expect(client.rpc.calls.where((c) => c != 'state'), ['prepare', 'close']);
+  }, variant: desktop);
+
+  testWidgets('late activation cannot open a channel in another profile', (
+    tester,
+  ) async {
+    final gate = client.rpc.activateGate = Completer<void>();
+    await prompt(tester);
+    await tester.tap(confirm);
+    await tester.pump();
+    expect(client.rpc.calls.last, 'activate');
+    client.current = client.current.deepCopy()..activeProfileId = 'changed';
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(client.rpc.calls.where((c) => c != 'state'), [
+      'prepare',
+      'verify',
+      'activate',
+      'close',
+    ]);
+  }, variant: desktop);
+
+  testWidgets('expired preparation cannot start even without TOTP', (
+    tester,
+  ) async {
+    client.rpc.skipCode = true;
+    client.rpc.lifetime = Duration.zero;
+    await page(tester);
+    expect(find.text('Подключиться'), findsNothing);
+    expect(code, findsNothing);
+    expect(client.rpc.calls, ['prepare', 'close']);
+  }, variant: desktop);
+
+  testWidgets('unknown phase cannot start', (tester) async {
+    client.rpc.preparationPhase =
+        api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_UNSPECIFIED;
+    await page(tester);
+    expect(find.text('Состояние неизвестно'), findsOneWidget);
+    expect(code, findsNothing);
+    expect(find.byType(FilledButton), findsNothing);
+    expect(client.rpc.calls, ['prepare']);
+  }, variant: desktop);
+
+  testWidgets('cancel and back retire the attempt and clear the dialog', (
+    tester,
+  ) async {
+    await prompt(tester);
+    final first = client.rpc.view!.attemptId;
+    final input = tester.widget<TextField>(code);
+    expect(input.obscureText, isTrue);
+    await tester.tap(find.text('Отменить'));
+    await tester.pumpAndSettle();
+    expect(input.controller!.text, isEmpty);
+    expect(find.text('operator'), findsOneWidget);
+    expect(client.rpc.calls, ['prepare', 'close']);
+    expect(client.statusReads, 1);
+    await connect(tester);
+    expect(client.rpc.view!.attemptId, isNot(first));
+    expect(tester.widget<TextField>(code).controller!.text, isEmpty);
+    await tester.enterText(code, '12ab34');
+    await tester.pump();
+    expect(tester.widget<TextField>(code).controller!.text, '1234');
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(code, findsNothing);
+    expect(client.rpc.calls, ['prepare', 'close', 'prepare', 'close']);
+    await tester.pumpWidget(const SizedBox());
+    expect(client.rpc.calls, ['prepare', 'close', 'prepare', 'close']);
+  }, variant: desktop);
+
+  testWidgets('retry uses new explicit code policy only on demand', (
+    tester,
+  ) async {
+    await prompt(tester);
+    await tester.tap(find.text('Отменить'));
+    await tester.pumpAndSettle();
+    client.rpc.skipCode = true;
+    await connect(tester);
+    expect(code, findsNothing);
+    expect(client.rpc.calls, [
+      'prepare',
+      'close',
+      'prepare',
+      'state',
+      'activate',
+      'open',
+    ]);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: desktop);
+
+  testWidgets('leaving during retry closes the new preparation once', (
+    tester,
+  ) async {
+    await prompt(tester);
+    await tester.tap(find.text('Отменить'));
+    await tester.pumpAndSettle();
+    final gate = client.rpc.prepareGate = Completer<api.RemoteAccessSnapshot>();
+    await tester.tap(find.text('Подключиться'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    gate.complete(client.rpc.snapshot);
+    await tester.pumpAndSettle();
+    expect(client.rpc.calls, ['prepare', 'close', 'prepare', 'close']);
+  }, variant: desktop);
+
+  for (final (error, message) in [
+    (
+      grpc.GrpcError.failedPrecondition('client.remote.confirmation_required'),
+      'Подтверждение не принято',
+    ),
+    (
+      grpc.GrpcError.permissionDenied('client.remote.denied'),
+      'Подтверждение не принято',
+    ),
+    (grpc.GrpcError.unavailable('private'), 'Служба недоступна'),
+    (
+      grpc.GrpcError.unauthenticated('client.remote.session_required'),
+      'введите свежий код',
+    ),
+  ]) {
+    testWidgets('verification error ${error.code} gives safe guidance', (
+      tester,
+    ) async {
+      client.rpc.verificationFailure = error;
+      await prompt(tester);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(message), findsOneWidget);
+      expect(find.textContaining('private'), findsNothing);
+      expect(client.rpc.submitted!.totpCode, isEmpty);
+      expect(client.rpc.calls, ['prepare', 'state', 'verify', 'close']);
+    }, variant: desktop);
+  }
+
+  for (final (error, message) in [
+    (grpc.GrpcError.unauthenticated('private'), 'Войдите в EndlessNet'),
+    (grpc.GrpcError.unavailable('private'), 'Служба недоступна'),
+  ]) {
+    testWidgets('failed freshness read ${error.code} never submits the code', (
+      tester,
+    ) async {
+      await prompt(tester);
+      client.rpc.stateFailure = error;
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(message), findsOneWidget);
+      expect(client.rpc.calls, ['prepare', 'state', 'close']);
+    }, variant: desktop);
+  }
+
+  testWidgets(
+    'lost activation reply reads the same view and never activates twice',
+    (tester) async {
+      client.rpc.loseActivationReply = true;
+      await prompt(tester);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(client.rpc.calls, [
+        'prepare',
+        'state',
+        'verify',
+        'state',
+        'activate',
+        'state',
+        'open',
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: desktop,
+  );
+
+  for (final change in ['phase', 'expiry', 'profile']) {
+    testWidgets('Android cannot submit after $change', (tester) async {
+      client.rpc.lifetime = const Duration(seconds: 10);
+      await rdpForm(tester);
+      await tester.enterText(code, '123456');
+      if (change == 'expiry') {
+        await tester.pump(const Duration(seconds: 10));
+      } else {
+        if (change == 'profile') {
+          client.current = client.current.deepCopy()..activeProfileId = 'other';
+        } else {
+          client.rpc.snapshot = client.rpc.snapshot.deepCopy()
+            ..phase = api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START;
+        }
+        await tester.tap(find.text('Подтвердить и подключиться'));
+      }
+      await tester.pumpAndSettle();
+      expect(code, findsNothing);
+      expect(client.rpc.calls.where((c) => c != 'state'), ['prepare', 'close']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('rejected code fails closed without leaking input or error', (
+    tester,
+  ) async {
+    client.rpc.rejectTotp = true;
+    await prompt(tester);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(client.rpc.calls.where((c) => c != 'state'), [
+      'prepare',
+      'verify',
+      'close',
+    ]);
+    expect(client.rpc.submitted!.totpCode, isEmpty);
+    expect(
+      find.textContaining('Не удалось подтвердить запуск'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('123456'), findsNothing);
+    expect(find.textContaining('private identity'), findsNothing);
+    expect(find.text('Подключиться'), findsNothing);
+  }, variant: desktop);
+
+  for (final change in ['profile', 'attempt', 'target', 'phase']) {
+    testWidgets('changed $change while prompting blocks submission', (
+      tester,
+    ) async {
+      await prompt(tester);
+      switch (change) {
+        case 'profile':
+          client.current = client.current.deepCopy()..activeProfileId = 'other';
+        case 'attempt':
+          client.rpc.snapshot = client.rpc.snapshot.deepCopy()
+            ..attemptId = 'another';
+        case 'target':
+          client.rpc.snapshot = client.rpc.snapshot.deepCopy()
+            ..target.port = 3390;
+        case 'phase':
+          client.rpc.snapshot = client.rpc.snapshot.deepCopy()
+            ..phase = api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START;
+      }
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(client.rpc.calls.where((c) => c != 'state'), ['prepare', 'close']);
+    }, variant: desktop);
+  }
+
+  testWidgets('expiry dismisses only the prompt and erases its input', (
+    tester,
+  ) async {
+    client.rpc.lifetime = const Duration(seconds: 10);
+    await prompt(tester);
+    final input = tester.widget<TextField>(code).controller!;
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(input.text, isEmpty);
+    expect(code, findsNothing);
+    expect(find.textContaining('Срок запуска истёк'), findsOneWidget);
+    expect(client.rpc.calls.where((c) => c != 'state'), ['prepare', 'close']);
+  }, variant: desktop);
+
+  testWidgets('page disposal with prompt open sends no confirmation', (
+    tester,
+  ) async {
+    await prompt(tester);
+    final input = tester.widget<TextField>(code).controller!;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    expect(input.text, isEmpty);
+    expect(client.rpc.calls.where((c) => c != 'state'), ['prepare', 'close']);
+  }, variant: desktop);
+
+  for (final change in ['none', 'profile', 'attempt', 'close', 'expiry']) {
+    testWidgets('single submission and late verification after $change', (
+      tester,
+    ) async {
+      client.rpc.lifetime = const Duration(seconds: 10);
+      final gate = client.rpc.verifyGate = Completer<void>();
+      await prompt(tester);
+      final submit = tester.widget<FilledButton>(confirm).onPressed!;
+      submit();
+      submit();
+      await tester.pump();
+      expect(client.rpc.calls.where((c) => c == 'verify'), hasLength(1));
+      expect(client.rpc.calls, isNot(contains('activate')));
+      switch (change) {
+        case 'profile':
+          client.current = client.current.deepCopy()..activeProfileId = 'other';
+        case 'attempt':
+          client.rpc.snapshot = client.rpc.snapshot.deepCopy()
+            ..attemptId = 'other';
+        case 'close':
+          await tester.pumpWidget(const SizedBox());
+        case 'expiry':
+          await tester.pump(const Duration(seconds: 10));
+      }
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(client.rpc.submitted!.totpCode, isEmpty);
+      expect(client.rpc.calls.where((c) => c != 'state'), [
+        'prepare',
+        'verify',
+        if (change == 'none') ...['activate', 'open'] else 'close',
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: desktop);
+  }
+
   setUp(() {
     client = _Client();
     engine = _Engine();

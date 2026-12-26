@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:file_selector_windows/file_selector_windows.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
@@ -12,6 +13,7 @@ import '../client/remote_access_client.dart';
 import 'host_trust.dart';
 import 'rdp_desktop.dart';
 import 'rdp_engine.dart';
+import 'remote_launch.dart';
 import 'ssh_terminal.dart';
 import 'view_channel.dart';
 import 'rfb_viewer.dart';
@@ -174,15 +176,18 @@ class RemoteAccessPage extends StatefulWidget {
 }
 
 class _RemoteAccessPageState extends State<RemoteAccessPage> {
-  late final view = newRemoteView(widget.status.activeProfileId);
-  final code = TextEditingController(),
-      username = TextEditingController(),
-      password = TextEditingController();
+  late RemoteLaunch launch;
+  api.RemoteAccessView get view => launch.view;
+  bool retry = false;
+  final username = TextEditingController(), password = TextEditingController();
+  final androidCode = defaultTargetPlatform == TargetPlatform.android
+      ? TextEditingController()
+      : null;
+  DialogRoute<String>? _prompt;
   final RemotePins pins = Platform.isAndroid
       ? AndroidRemotePins()
       : WindowsRemotePins();
   api.RemoteAccessSnapshot? snapshot;
-  Future<api.RemoteAccessSnapshot>? _preparing;
   ViewChannel? channel;
   SshTerminal? ssh;
   RdpDesktop? rdp;
@@ -195,49 +200,50 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
   bool get isSsh =>
       widget.target.protocol ==
       api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_SSH;
-  RemoteAccessRequests get rpc => widget.client.remoteAccess;
+  RemoteAccessRequests get rpc => launch.rpc;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_prepare());
+    unawaited(
+      _prepare().whenComplete(() {
+        if (mounted) setState(() => busy = false);
+      }),
+    );
   }
 
-  bool _matches(api.RemoteAccessSnapshot s) =>
-      s.attemptId == view.attemptId && s.target == widget.target;
+  bool get _sameContext =>
+      widget.client == launch.client &&
+      widget.target == launch.target &&
+      launch.sameProfile(widget.status);
+
+  @override
+  void didUpdateWidget(RemoteAccessPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!ended && !_sameContext) unawaited(_close());
+  }
+
   void _show(api.RemoteAccessSnapshot s) {
-    if (!_matches(s)) throw StateError('remote attempt changed');
-    if (!mounted) return;
-    setState(() {
-      snapshot = s;
-    });
+    if (!launch.matches(s)) throw LaunchFailure.changed;
+    if (mounted) setState(() => snapshot = s);
   }
 
   Future<void> _prepare() async {
+    launch = RemoteLaunch(
+      widget.client,
+      widget.status,
+      widget.target,
+      widget.timeout,
+    );
+    retry = false;
     try {
-      final fresh = await widget.client.status(widget.timeout);
+      final result = await launch.prepare(() {
+        if (!mounted || ended) return;
+        problem = _launchMessage(LaunchFailure.expired);
+        unawaited(_close());
+      });
       if (!mounted || ended) return;
-      if (fresh.activeProfileId != view.profile.profileId ||
-          fresh.metadata.instanceId != widget.status.metadata.instanceId ||
-          fresh.nodeId != widget.status.nodeId ||
-          fresh.accountId != widget.target.accountId ||
-          fresh.network.id != widget.target.networkId) {
-        throw StateError('profile changed');
-      }
-      final pending = _preparing = rpc.prepare(
-        api.PrepareRemoteAccessRequest(
-          view: view,
-          target: widget.target,
-          mutation: api.MutationContext(
-            expectedInstanceId: fresh.metadata.instanceId,
-            expectedRevision: fresh.metadata.revision,
-          ),
-        ),
-        widget.timeout,
-      );
-      final prepared = await pending;
-      if (ended) return;
-      _show(prepared);
+      _show(result);
     } catch (error) {
       if (mounted && !ended) {
         setState(
@@ -246,11 +252,21 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
               : 'Не удалось подтвердить доступ к выбранной машине.',
         );
       }
-    } finally {
-      _preparing = null;
-      if (mounted) setState(() => busy = false);
     }
   }
+
+  String _launchMessage(Object error) => switch (error) {
+    LaunchFailure.expired => 'Срок запуска истёк. Откройте новую попытку.',
+    LaunchFailure.rejected => 'Подтверждение не принято. Откройте подключение заново и введите свежий код. Если сессия истекла, войдите в EndlessNet снова.',
+    LaunchFailure.signedOut =>
+      'Войдите в EndlessNet и откройте подключение заново.',
+    LaunchFailure.unavailable =>
+      'Служба недоступна. Проверьте соединение и повторите подключение.',
+    LaunchFailure.changed =>
+      'Условия подключения изменились. Заново выберите машину и действие.',
+    _ =>
+      'Не удалось подтвердить запуск. Для подключения откройте новую попытку.',
+  };
 
   Future<bool> _verifyHost(String kind, String fingerprint, String? old) async {
     if (!mounted || ended) return false;
@@ -293,24 +309,44 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
         !ended;
   }
 
-  bool get requiresCode =>
-      snapshot?.phase ==
-      api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_STEP_UP;
-  bool get canStart =>
-      requiresCode ||
-      snapshot?.phase ==
-          api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AWAITING_START;
+  bool get requiresCode => !retry && launch.requiresCode;
+  bool get canStart => retry || launch.canStart;
+
+  Future<String?> _askCode(api.RemoteAccessSnapshot prepared) async {
+    final route = DialogRoute<String>(
+      context: context,
+      builder: (_) => _LaunchDialog(attempt: prepared),
+    );
+    setState(() => _prompt = route);
+    try {
+      return await Navigator.of(context).push(route);
+    } finally {
+      if (mounted) setState(() => _prompt = null);
+    }
+  }
+
+  void _stopPrompt() {
+    final route = _prompt;
+    if (route == null) return;
+    // Disposal can run while the navigator itself is updating its routes.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
   Future<void> _start() async {
     if (busy || ended || !canStart) {
       return;
     }
     final login = username.text.trim();
     if ((!assistance && login.isEmpty) ||
-        (requiresCode && code.text.length != 6) ||
+        (requiresCode &&
+            androidCode != null &&
+            androidCode!.text.length != 6) ||
         (isSsh && keyFile == null) ||
         (!assistance && !isSsh && !validLocalLogin(login, password.text))) {
       setState(
-        () => problem = !requiresCode
+        () => problem = !requiresCode || androidCode == null
             ? 'Заполните данные входа.'
             : assistance
             ? 'Введите шестизначный код TOTP.'
@@ -322,7 +358,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
       busy = true;
       problem = null;
     });
-    var confirmationSent = false;
+    var readingKey = isSsh;
     try {
       if (isSsh) {
         final file = keyFile!;
@@ -339,35 +375,40 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
         if (keys!.isEmpty) throw const FormatException('SSH key');
       }
       if (!mounted || ended) return;
-      final otp = code.text;
-      code.clear();
-      confirmationSent = true;
-      if (requiresCode) {
-        await rpc.verify(
-          api.SubmitRemoteAccessCodeRequest(view: view, totpCode: otp),
-          widget.timeout,
-        );
-        if (!mounted || ended) return;
-      }
-      api.RemoteAccessSnapshot issued;
-      try {
-        issued = await rpc.activate(view, widget.timeout);
-      } catch (_) {
-        // Recover an uncertain activation under the same view and attempt.
-        issued = await rpc.state(view, widget.timeout);
-        if (issued.phase !=
-            api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AUTHORIZED) {
-          rethrow;
+      readingKey = false;
+      if (!_sameContext) throw LaunchFailure.changed;
+      if (retry) {
+        await _prepare();
+        if (!mounted || ended || !launch.canStart) {
+          keys = null;
+          return;
         }
       }
-      if (!mounted || ended) return;
-      _show(issued);
-      if (issued.phase !=
-              api.RemoteAccessPhase.REMOTE_ACCESS_PHASE_AUTHORIZED ||
-          issued.sessionId.isEmpty ||
-          issued.targetServerName.isEmpty) {
-        throw StateError('authorization absent');
+      launch.checkReady();
+      String? code;
+      if (requiresCode) {
+        code = androidCode != null
+            ? androidCode!.text
+            : await _askCode(snapshot!);
+        if (!mounted || ended) return;
+        androidCode?.clear();
+        if (code == null) {
+          keys = null;
+          final closed = await _requestClose();
+          if (!mounted || ended) return;
+          if (!launch.matches(closed)) throw LaunchFailure.changed;
+          setState(() {
+            snapshot = null;
+            retry = true;
+          });
+          return;
+        }
       }
+      if (!_sameContext) throw LaunchFailure.changed;
+      final issued = await launch.authorize(code);
+      if (!mounted || ended) return;
+      if (!_sameContext) throw LaunchFailure.changed;
+      _show(issued);
       final stream = ViewChannel(
         rpc,
         view,
@@ -440,12 +481,10 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
       );
       channel = stream;
       stream.open();
-    } catch (_) {
+    } catch (error) {
       if (!mounted || ended) return;
-      if (confirmationSent) {
-        setState(
-          () => problem = 'Не удалось подтвердить запуск. Для подключения откройте новую попытку.',
-        );
+      if (!readingKey) {
+        setState(() => problem = _launchMessage(error));
         await _close();
       } else {
         setState(
@@ -479,13 +518,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
     }
   }
 
-  Future<api.RemoteAccessSnapshot> _requestClose() => requestRemoteClose(
-    rpc,
-    view,
-    widget.timeout,
-    preparing: _preparing,
-    channel: channel,
-  );
+  Future<api.RemoteAccessSnapshot> _requestClose() => launch.close(channel);
 
   Future<void> _close() async {
     if (closing) return;
@@ -499,7 +532,8 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
     rdp?.stop();
     keys = null;
     password.clear();
-    code.clear();
+    _stopPrompt();
+    androidCode?.clear();
     try {
       _show(await reply);
     } catch (_) {
@@ -541,7 +575,8 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
     unawaited(viewer?.close());
     rdp?.dispose();
     keys = null;
-    code.dispose();
+    _stopPrompt();
+    androidCode?.dispose();
     username.dispose();
     password.dispose();
     super.dispose();
@@ -573,7 +608,7 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
             ),
             if (s != null && s.hasAccessUntil())
               Text('Доступ до ${s.accessUntil.toDateTime().toLocal()}'),
-            if (busy) const LinearProgressIndicator(),
+            if (busy && _prompt == null) const LinearProgressIndicator(),
             if (problem != null) Text(problem!),
             if (s != null)
               Text(
@@ -638,26 +673,12 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
                               : 'Пароль локальной учётной записи',
                         ),
                       ),
-                    if (requiresCode)
-                      TextField(
-                        controller: code,
-                        enabled: !busy,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(6),
-                        ],
-                        decoration: const InputDecoration(
-                          labelText: 'Код TOTP EndlessNet',
-                        ),
-                      ),
+                    if (requiresCode && androidCode != null)
+                      _CodeField(controller: androidCode!, enabled: !busy),
                     FilledButton(
                       onPressed: busy ? null : _start,
                       child: Text(
-                        requiresCode
+                        requiresCode && androidCode != null
                             ? 'Подтвердить и подключиться'
                             : 'Подключиться',
                       ),
@@ -731,6 +752,98 @@ class _RemoteAccessPageState extends State<RemoteAccessPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CodeField extends StatelessWidget {
+  const _CodeField({
+    required this.controller,
+    this.enabled = true,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final bool enabled;
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: controller,
+    enabled: enabled,
+    autofocus: onSubmitted != null,
+    obscureText: true,
+    autocorrect: false,
+    enableSuggestions: false,
+    enableIMEPersonalizedLearning: false,
+    keyboardType: TextInputType.number,
+    onSubmitted: (_) => onSubmitted?.call(),
+    inputFormatters: [
+      FilteringTextInputFormatter.digitsOnly,
+      LengthLimitingTextInputFormatter(6),
+    ],
+    decoration: const InputDecoration(labelText: 'Код TOTP EndlessNet'),
+  );
+}
+
+class _LaunchDialog extends StatefulWidget {
+  const _LaunchDialog({required this.attempt});
+  final api.RemoteAccessSnapshot attempt;
+
+  @override
+  State<_LaunchDialog> createState() => _LaunchDialogState();
+}
+
+class _LaunchDialogState extends State<_LaunchDialog> {
+  final code = TextEditingController();
+
+  void _submit() {
+    if (code.text.length != 6 || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final value = code.text;
+    code.clear();
+    Navigator.pop(context, value);
+  }
+
+  @override
+  void dispose() {
+    code.clear();
+    code.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.attempt.target;
+    return AlertDialog(
+      scrollable: true,
+      title: Text('Подтвердите запуск · ${protocolName(t)}'),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${widget.attempt.targetServerName} · ${t.nodeId}${_assistance(t) ? '' : ' · Порт ${t.port}'}',
+          ),
+          Text('Пространство ${t.accountId} · Сеть ${t.networkId}'),
+          const SizedBox(height: 16),
+          _CodeField(controller: code, onSubmitted: _submit),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отменить'),
+        ),
+        ValueListenableBuilder(
+          valueListenable: code,
+          builder: (_, value, _) => FilledButton(
+            onPressed: value.text.length == 6 ? _submit : null,
+            child: const Text('Подтвердить'),
+          ),
+        ),
+      ],
     );
   }
 }
