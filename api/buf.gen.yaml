@@ -1,0 +1,11 @@
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt: [module=github.com/endless-net/client-ui/api]
+  - local: protoc-gen-connect-go
+    out: .
+    opt: [module=github.com/endless-net/client-ui/api]
+  - local: [dart, tooling/dart/bin/generate.dart]
+    out: dart/lib/src/gen
+    opt: [grpc]
