@@ -8,7 +8,6 @@ import '../client/enrollment_client.dart';
 import '../client/connectivity_client.dart';
 import '../client/windows_pipe_config.dart';
 import '../client/dashboard_client.dart';
-import '../client/remote_access_client.dart';
 import '../dashboard/server_board.dart';
 import '../client/recent_logs_client.dart';
 import '../connectivity/controller.dart';
@@ -126,11 +125,6 @@ final class UiSession {
   SettingsClient? get settingsClient {
     final client = _connection.client;
     return client is SettingsClient ? client as SettingsClient : null;
-  }
-
-  RemoteAccessClient? get remoteClient {
-    final client = _connection.connectivity;
-    return client is RemoteAccessClient ? client as RemoteAccessClient : null;
   }
 
   void _bindBoard(api.Profile profile) {

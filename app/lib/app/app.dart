@@ -9,8 +9,6 @@ import 'package:flutter/services.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
 
 import '../client/call_failure.dart';
-import '../client/remote_access_client.dart';
-import '../remote_access/assistance_host.dart';
 import '../client/correlation_journal.dart';
 import '../client/windows_pipe_config.dart';
 import '../dashboard/board.dart';
@@ -32,8 +30,8 @@ import '../update/releases.dart';
 import '../update/panel.dart';
 import '../mcp/protocol.dart';
 import '../mcp/recovery_log.dart';
+import '../mcp/service_events.dart';
 import '../mcp/windows_mcp.dart';
-import '../mcp/remote_controller.dart';
 import 'launch_config.dart';
 import 'logs_screen.dart';
 import 'managed_settings_screen.dart';
@@ -74,8 +72,6 @@ class _MainAppState extends State<MainApp> {
   bool _updatesUnavailable = false;
   final _diagnostics = UiDiagnostics();
   WindowsMcp? _mcp;
-  RemoteMcpController? _remoteMcp;
-  UiSession? _remoteSession;
   String? _lastConnectivity;
   api.ConnectionPhase? _lastReportPhase;
   final _connectionIncidents = ConnectionIncidents();
@@ -99,10 +95,7 @@ class _MainAppState extends State<MainApp> {
       if (_reportSender case final sender?) {
         _reportQueue = _openReportQueue(sender);
       }
-      _mcp = WindowsMcp(
-        _invokeMcp,
-        onDisconnect: (active) => _remoteMcp?.revoke(active),
-      )..restore();
+      _mcp = WindowsMcp(_invokeMcp)..restore();
     }
     if (widget.openRecoveryLog case final open?) {
       unawaited(
@@ -254,8 +247,6 @@ class _MainAppState extends State<MainApp> {
       return;
     }
     _reconnecting = true;
-    _remoteMcp?.dispose();
-    _remoteSession = null;
     _diagnostics.record('app', 'reconnecting');
     ++_epoch;
     setState(() {});
@@ -286,7 +277,6 @@ class _MainAppState extends State<MainApp> {
 
   Future<AppExitResponse> _shutdown() async {
     _closing = true;
-    _remoteMcp?.dispose();
     _retryTimer?.cancel();
     _mcp?.stop();
     ++_epoch;
@@ -314,7 +304,6 @@ class _MainAppState extends State<MainApp> {
 
   @override
   void dispose() {
-    _remoteMcp?.dispose();
     ++_epoch;
     _closing = true;
     _retryTimer?.cancel();
@@ -549,7 +538,10 @@ class _MainAppState extends State<MainApp> {
         _sessionInitialized &&
         !_reconnecting;
     if (name == 'app_status') {
+      final recovery = _diagnostics.recovery.snapshot();
       return {
+        'clientSessionReady': ready,
+        if (!ready && recovery.isNotEmpty) 'latestRecovery': recovery.last,
         'ui': _reconnecting
             ? 'reconnecting'
             : ready
@@ -565,40 +557,19 @@ class _MainAppState extends State<MainApp> {
       };
     }
     if (name == 'logs_read') return _diagnostics.read(arguments);
-    if (!ready) return {'error': 'clientSessionUnavailable'};
-    if (name.startsWith('rdp_') || name.startsWith('vnc_')) {
-      final client = session.remoteClient;
-      if (client == null ||
-          ((name == 'rdp_prepare' || name == 'rdp_start') &&
-              !session.connectivity.remoteProtocols.contains(
-                api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
-              ))) {
-        return {
-          'error': name.startsWith('vnc_')
-              ? 'vncUnavailable'
-              : 'rdpUnavailable',
-        };
+    if (name == 'client_logs_read' &&
+        (!ready || arguments['source'] == 'offline')) {
+      if ((arguments['pageToken'] as String? ?? '').isNotEmpty) {
+        return {'error': 'sessionChanged'};
       }
-      if (_remoteSession != session) {
-        _remoteMcp?.dispose();
-        _remoteSession = session;
-        _remoteMcp = RemoteMcpController(
-          client,
-          session.peers,
-          session.config.rpcTimeout,
-          admitted: () =>
-              mounted &&
-              !_closing &&
-              !_reconnecting &&
-              _session == session &&
-              !session.closed,
-          currentStatus: () => session.connectivity.snapshot,
-          available: (protocol) =>
-              session.connectivity.remoteProtocols.contains(protocol),
-        );
-      }
-      return _remoteMcp!.invoke(name, arguments, authorized);
+      return offlineClientLogs(
+        arguments['limit'] as int? ?? 50,
+        _diagnostics.recovery.snapshot(),
+        () => authorized() && !_closing,
+        sessionReady: ready,
+      );
     }
+    if (!ready) return {'error': 'clientSessionUnavailable'};
     if (name == 'client_logs_read') {
       try {
         final response = await session.recentClientLogs(
@@ -675,9 +646,6 @@ class _MainAppState extends State<MainApp> {
                   const Text(
                     'Разрешение открывает чтение состояния и журналов UI и службы Client, '
                     'обновление статуса службы, подключение и отключение. '
-                    'Также разрешены запуск RDP со входом в Windows, '
-                    'получение изображения удалённого экрана и управление мышью и клавиатурой. '
-                    'Удалённая помощь VNC открывает текущий экран для просмотра или управления после согласия на целевом компьютере. Для RDP и VNC код TOTP нужен, если этого требует пространство. Отзыв или замена разрешения останавливает сеансы RDP и VNC через MCP. '
                     'Разрешение сохраняется после перезапуска Windows и действует '
                     'до отзыва или замены. Для работы MCP нужен открытый Client UI.',
                   ),
@@ -864,27 +832,6 @@ class _MainAppState extends State<MainApp> {
         color: Theme.of(context).scaffoldBackgroundColor,
         child: Column(
           children: [
-            if (Platform.isWindows &&
-                !_closing &&
-                !_reconnecting &&
-                session != null &&
-                session.remoteClient?.remoteAccess is PipeRemoteAccess)
-              ListenableBuilder(
-                listenable: session.connectivity,
-                builder: (context, _) {
-                  final status = session.connectivity.snapshot;
-                  if (status == null ||
-                      status.activeProfileId.isEmpty ||
-                      status.connectionPhase !=
-                          api.ConnectionPhase.CONNECTION_PHASE_CONNECTED) {
-                    return const SizedBox.shrink();
-                  }
-                  return AssistanceHost(
-                    rpc: session.remoteClient!.remoteAccess as PipeRemoteAccess,
-                    profile: status.activeProfileId,
-                  );
-                },
-              ),
             Expanded(child: navigator!),
             Align(
               alignment: Alignment.bottomRight,

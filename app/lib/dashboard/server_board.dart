@@ -18,6 +18,20 @@ class ServerBoardController extends BoardModel {
   bool _disposed = false;
   api.DashboardBoard? _verified;
 
+  (String, String)? get localWidgetScope {
+    final account = _verified?.accountId;
+    if (_disposed ||
+        loading ||
+        readFailed ||
+        account == null ||
+        account.isEmpty ||
+        _profile.profileId.isEmpty ||
+        _accounts[document.selected] != account) {
+      return null;
+    }
+    return (_profile.profileId, account);
+  }
+
   @override
   BoardDocument document = BoardDocument.initial();
   @override

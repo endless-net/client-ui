@@ -10,6 +10,9 @@ import '../client/connectivity_client.dart';
 import '../connectivity/controller.dart';
 import '../connectivity/panel.dart';
 import '../update/controller.dart';
+import '../apps/registry.dart';
+import '../apps/actions.dart';
+import '../apps/shelf.dart';
 import 'board.dart';
 import 'board_view.dart';
 import 'peer_list.dart';
@@ -21,6 +24,7 @@ import 'tiles.dart';
 enum _Section {
   overview('Обзор', Icons.space_dashboard_outlined),
   devices('Устройства', Icons.devices_outlined),
+  apps('Приложения', Icons.apps),
   catalog('Каталог виджетов', Icons.widgets_outlined);
 
   const _Section(this.title, this.icon);
@@ -418,7 +422,9 @@ class _DashboardHomeState extends State<DashboardHome> {
                 ),
               ),
             const Divider(height: 24),
-            for (final section in _Section.values)
+            for (final section in _Section.values.where(
+              (s) => s != _Section.apps || AppRegistry.desktop != null,
+            ))
               if (compact)
                 IconButton(
                   tooltip: section.title,
@@ -520,12 +526,7 @@ class _DashboardHomeState extends State<DashboardHome> {
       crossAxisAlignment: CrossAxisAlignment.start,
       key: peerDirectoryKey(client, snapshot),
       children: [
-        NetworkPeerList(
-          client: client,
-          timeout: timeout,
-          status: snapshot,
-          remoteProtocols: controller.remoteProtocols,
-        ),
+        NetworkPeerList(client: client, timeout: timeout, status: snapshot),
         if (client is ResourceClient &&
             snapshot.agent.snapshotState ==
                 api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT)
@@ -540,6 +541,18 @@ class _DashboardHomeState extends State<DashboardHome> {
 
   Widget _workspace(BuildContext context, BoardSpace space) {
     final theme = Theme.of(context);
+    final registry = AppRegistry.desktop;
+    final board = _board;
+    final local = board is ServerBoardController
+        ? board.localWidgetScope
+        : null;
+    final snapshot = widget.connectivity?.snapshot;
+    final network =
+        snapshot != null &&
+            widget.connectivity!.fresh &&
+            snapshot.activeProfileId == local?.$1
+        ? scope(snapshot)
+        : null;
     final editing = _editing && _board.canChange;
     final readOnly =
         _board.serverBacked &&
@@ -618,7 +631,9 @@ class _DashboardHomeState extends State<DashboardHome> {
             ),
           if (readOnly && _section == _Section.catalog)
             const ListTile(
-              title: Text('Добавлять виджеты может владелец пространства.'),
+              title: Text(
+                'Общие виджеты меняет владелец. Личные виджеты доступны на этом ПК.',
+              ),
             ),
           if (_board.writeFailed)
             ListTile(
@@ -627,7 +642,37 @@ class _DashboardHomeState extends State<DashboardHome> {
                     'Не удалось сохранить изменение. Повторите действие.',
               ),
             ),
+          if (registry != null &&
+              local != null &&
+              (_section == _Section.overview || _section == _Section.catalog))
+            AppShelf(
+              key: ValueKey((
+                board,
+                local,
+                _section,
+                network?.profile,
+                network?.network,
+              )),
+              registry: registry,
+              mode: _section == _Section.overview
+                  ? ShelfMode.desktop
+                  : ShelfMode.widgets,
+              profile: local.$1,
+              account: local.$2,
+              client: widget.peers,
+              network: network,
+              timeout: widget.peerTimeout,
+            ),
           switch (_section) {
+            _Section.apps =>
+              registry == null
+                  ? const SizedBox.shrink()
+                  : AppShelf(
+                      registry: registry,
+                      mode: ShelfMode.catalog,
+                      profile: '',
+                      account: '',
+                    ),
             _Section.overview => BoardView(
               key: ValueKey(space.id),
               space: space,

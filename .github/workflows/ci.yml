@@ -144,9 +144,6 @@ jobs:
         if: matrix.target == 'android-universal'
         run: |
           echo "$ANDROID_HOME/build-tools/36.1.0" >> "$GITHUB_PATH"
-      - name: Build embedded FreeRDP for Android
-        if: matrix.target == 'android-universal'
-        run: bash app/native/android/build.sh
       - name: Materialize Android release signing key
         if: matrix.target == 'android-universal' && startsWith(github.ref, 'refs/tags/v0.')
         shell: bash
@@ -203,12 +200,11 @@ jobs:
         if: runner.os == 'Windows' && github.ref_type != 'tag'
         shell: pwsh
         run: |
-          $stage = (Resolve-Path 'app/build/windows/x64/rdp/stage').Path
-          cmake -S app/native/windows/test -B "$env:RUNNER_TEMP/rdp-policy" -A x64 "-DRDP_STAGE:PATH=$stage"
+          cmake -S app/native/windows/test -B "$env:RUNNER_TEMP/native-tests" -A x64
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build "$env:RUNNER_TEMP/rdp-policy" --config Release
+          cmake --build "$env:RUNNER_TEMP/native-tests" --config Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ctest --test-dir "$env:RUNNER_TEMP/rdp-policy" -C Release --output-on-failure
+          ctest --test-dir "$env:RUNNER_TEMP/native-tests" -C Release --output-on-failure
       - name: Windows installer unit tests
         if: runner.os == 'Windows' && github.ref_type != 'tag'
         shell: pwsh

@@ -1,8 +1,9 @@
+import '../apps/actions.dart';
+import '../apps/registry.dart';
 import 'device_name.dart';
 import '../mcp/protocol.dart' show recordUiFailure;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:endlessnet_client_api/client_api.dart' as api;
 import 'package:endlessnet_ui/endlessnet_ui.dart';
@@ -11,8 +12,6 @@ import 'package:flutter/material.dart';
 import '../client/call_failure.dart';
 import '../client/connectivity_client.dart';
 import '../client/file_transfer_client.dart';
-import '../client/remote_access_client.dart';
-import '../remote_access/remote_page.dart';
 import '../connectivity/crypto_suite.dart';
 import '../connectivity/direct_search_label.dart';
 import '../connectivity/direct_attempt_details.dart';
@@ -80,12 +79,8 @@ class NetworkPeerList extends StatefulWidget {
     required this.client,
     required this.timeout,
     required this.status,
-    this.remoteProtocols = const {},
-    this.sessionRecovery,
     this.table = false,
     this.mobile = false,
-    this.mobileMenu,
-    this.showRdp = false,
     this.fresh = true,
     this.probePing = probeOverlayPing,
   });
@@ -93,14 +88,10 @@ class NetworkPeerList extends StatefulWidget {
   final Future<String?> Function(String) probePing;
   final bool table;
   final bool mobile;
-  final bool showRdp;
-  final Widget Function(VoidCallback? files, VoidCallback? folders)? mobileMenu;
   final bool fresh;
   final PeerClient client;
   final Duration timeout;
   final api.Status status;
-  final Set<api.RemoteAccessProtocol> remoteProtocols;
-  final WidgetBuilder? sessionRecovery;
 
   @override
   State<NetworkPeerList> createState() => _NetworkPeerListState();
@@ -185,22 +176,16 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     );
   }
 
-  RemoteMachineActions? _remoteActions(api.Peer peer) {
-    final client = widget.client;
-    if (!_hasCurrentPeerList ||
-        !(Platform.isWindows || Platform.isAndroid) ||
-        client is! RemoteAccessClient ||
-        widget.remoteProtocols.isEmpty) {
+  Widget? _appActions(api.Peer peer) {
+    if (widget.mobile ||
+        !widget.fresh ||
+        !_hasCurrentPeerList ||
+        peer.overlayAddresses.isEmpty ||
+        AppRegistry.desktop == null ||
+        widget.client is! ConnectivityClient) {
       return null;
     }
-    return RemoteMachineActions(
-      client: client as RemoteAccessClient,
-      peer: peer,
-      status: widget.status,
-      timeout: widget.timeout,
-      protocols: widget.remoteProtocols,
-      sessionRecovery: widget.sessionRecovery,
-    );
+    return AppActions(widget.client, widget.status, peer, widget.timeout);
   }
 
   Future<void> _refreshPings(api.Status snapshot, int refresh) async {
@@ -499,16 +484,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (widget.mobileMenu case final menu?)
-          menu(
-            _hasCurrentPeerList && widget.client is FileTransferClient
-                ? _files
-                : null,
-            _hasCurrentPeerList && widget.client is SharedFolderClient
-                ? _folders
-                : null,
-          )
-        else ...[
+        if (!widget.mobile) ...[
           if (!widget.table && widget.client is SharedFolderClient)
             TextButton.icon(
               icon: const Icon(Icons.folder_shared_outlined),
@@ -522,7 +498,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               onPressed: _hasCurrentPeerList ? _files : null,
             ),
         ],
-        if (!widget.table && widget.mobileMenu == null)
+        if (!widget.table && !widget.mobile)
           Text(
             'Устройства активной сети EndlessNet',
             style: Theme.of(context).textTheme.titleMedium,
@@ -574,16 +550,6 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               ],
             ),
           )
-        else if (widget.mobile && widget.showRdp)
-          for (final peer in _peers)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.desktop_windows_outlined),
-                title: Text(deviceName(peer)),
-                subtitle: Text(peer.overlayAddresses.join(', ')),
-                trailing: _remoteActions(peer),
-              ),
-            )
         else if (widget.mobile)
           for (final peer in _peers) _mobileCard(peer, transports[peer.id])
         else if (!widget.table)
@@ -593,7 +559,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
               child: ListTile(
                 leading: const Icon(Icons.devices_outlined),
                 title: _deviceTitle(context, peer),
-                trailing: _remoteActions(peer),
+                trailing: _appActions(peer),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -664,22 +630,6 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
             SelectableText(selected.endpoint),
           if (observation != null && observation.hasDirectAttempt())
             DirectAttemptDetails(attempt: observation.directAttempt),
-          ?_remoteActions(peer),
-          if (_hasCurrentPeerList && widget.client is FileTransferClient)
-            TextButton.icon(
-              icon: const Icon(Icons.send_outlined),
-              label: const Text('Передать файл'),
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => FileTransfers(
-                    client: widget.client as FileTransferClient,
-                    status: widget.status,
-                    timeout: widget.timeout,
-                    peers: [peer],
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -741,7 +691,7 @@ class _NetworkPeerListState extends State<NetworkPeerList> {
                 ),
               ),
               Text(name),
-              ?_remoteActions(peer),
+              ?_appActions(peer),
             ],
           ),
           onTap: _hasCurrentPeerList ? toggle : null,

@@ -8,6 +8,7 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "28.2.13676358"
     packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.excludes += "**/libendlessnet_rdp.so"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

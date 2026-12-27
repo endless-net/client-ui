@@ -8,7 +8,6 @@ import '../client/correlation_journal.dart';
 import '../client/windows_pipe_config.dart';
 
 import 'recovery_log.dart';
-import 'remote_tools.dart';
 
 typedef Json = Map<String, Object?>;
 typedef InvokeTool = Future<Json> Function(String name, Json arguments);
@@ -18,11 +17,12 @@ const _tools = {
   'logs_read':
       'Read recent UI diagnostics or the saved local recovery history.',
   'client_logs_read':
-      'Read recent redacted logs from the local Client service.',
+      'Read redacted Client logs. Use source=offline without a cursor for '
+      'the latest failure snapshot, Windows service events and UI recovery. '
+      'The first page uses offline diagnostics automatically without a session.',
   'connectivity_refresh': 'Refresh status through the app’s local Client API.',
   'connectivity_connect': 'Request Connect through the open app.',
   'connectivity_disconnect': 'Request Disconnect through the open app.',
-  ...remoteTools,
 };
 
 const _logArguments = {
@@ -35,6 +35,10 @@ const _logArguments = {
 };
 
 const _clientLogArguments = {
+  'source': {
+    'type': 'string',
+    'enum': ['offline'],
+  },
   'pageToken': {'type': 'string', 'maxLength': 512},
   'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
 };
@@ -196,20 +200,18 @@ final class UiMcpSession {
               {
                 'name': entry.key,
                 'description': entry.value,
-                'inputSchema': remoteTools.containsKey(entry.key)
-                    ? remoteSchema(entry.key)
-                    : {
-                        'type': 'object',
-                        'properties': switch (entry.key) {
-                          'logs_read' => _logArguments,
-                          'client_logs_read' => _clientLogArguments,
-                          _ => {},
-                        },
-                        'additionalProperties': false,
-                      },
+                'inputSchema': {
+                  'type': 'object',
+                  'properties': switch (entry.key) {
+                    'logs_read' => _logArguments,
+                    'client_logs_read' => _clientLogArguments,
+                    _ => {},
+                  },
+                  'additionalProperties': false,
+                },
                 'annotations': {
                   'readOnlyHint': !_isMutation(entry.key),
-                  'openWorldHint': remoteTools.containsKey(entry.key),
+                  'openWorldHint': false,
                 },
               },
           ],
@@ -229,13 +231,9 @@ final class UiMcpSession {
         _pending.add(id);
         try {
           final value = await invoke(name, arguments);
-          final image = name == 'rdp_screenshot' || name == 'vnc_screenshot'
-              ? value.remove('image')
-              : null;
           return result({
             'content': [
               {'type': 'text', 'text': jsonEncode(value)},
-              if (image is Json && !value.containsKey('error')) image,
             ],
             'structuredContent': value,
             if (value.containsKey('error')) 'isError': true,
@@ -251,20 +249,9 @@ final class UiMcpSession {
   }
 
   static bool _isMutation(String name) =>
-      name == 'connectivity_connect' ||
-      name == 'connectivity_disconnect' ||
-      (remoteTools.containsKey(name) &&
-          name != 'vnc_targets' &&
-          name != 'vnc_state' &&
-          name != 'vnc_screenshot' &&
-          name != 'rdp_targets' &&
-          name != 'rdp_state' &&
-          name != 'rdp_screenshot');
+      name == 'connectivity_connect' || name == 'connectivity_disconnect';
 
   static bool _validArguments(String name, Json arguments) {
-    if (remoteTools.containsKey(name)) {
-      return validRemoteArguments(name, arguments);
-    }
     if (name != 'logs_read' && name != 'client_logs_read') {
       return arguments.isEmpty;
     }
@@ -274,6 +261,8 @@ final class UiMcpSession {
         ('pageToken', final String token) =>
           name == 'client_logs_read' && token.length <= 512,
         ('source', 'recovery') => name == 'logs_read',
+        ('source', 'offline') =>
+          name == 'client_logs_read' && !arguments.containsKey('pageToken'),
         ('limit', final int number) => number >= 1 && number <= 100,
         _ => false,
       },

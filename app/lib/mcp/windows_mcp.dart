@@ -9,9 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'protocol.dart';
 
 final class WindowsMcp extends ChangeNotifier {
-  WindowsMcp(this.invoke, {this.onDisconnect});
+  WindowsMcp(this.invoke);
 
-  final void Function(bool Function())? onDisconnect;
   final _authorizations = <String, bool Function()>{};
 
   final Future<Json> Function(String, Json, bool Function()) invoke;
@@ -112,11 +111,7 @@ final class WindowsMcp extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     _sessions.clear();
-    final previous = _authorizations.values.toList();
     _authorizations.clear();
-    for (final active in previous) {
-      onDisconnect?.call(active);
-    }
     clientId = null;
   }
 
@@ -134,8 +129,7 @@ final class WindowsMcp extends ChangeNotifier {
       final payload = event['payload'];
       if (payload is! Json) {
         _sessions.remove(channel);
-        final active = _authorizations.remove(channel);
-        if (active != null) onDisconnect?.call(active);
+        _authorizations.remove(channel);
         continue;
       }
       final session = _sessions.putIfAbsent(channel, () {

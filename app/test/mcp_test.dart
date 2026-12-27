@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:endlessnet_client_ui/mcp/protocol.dart';
-import 'package:endlessnet_client_ui/mcp/remote_tools.dart';
 import 'package:endlessnet_client_ui/mcp/recovery_log.dart';
+import 'package:endlessnet_client_ui/mcp/service_events.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Json request(String method, {Object? id, Json? params}) => {
@@ -13,6 +13,89 @@ Json request(String method, {Object? id, Json? params}) => {
 };
 
 void main() {
+  test('offline failure snapshot expires and respects the requested limit', () {
+    const data =
+        '[{"msg":"client.worker.failed","time":"2026-12-26T20:07:28Z","reason":"recovery_deadline"},'
+        '{"msg":"client.lifecycle","time":"2026-12-26T20:05:00Z"}]';
+    final now = DateTime.utc(2026, 12, 27, 19);
+    expect(
+      failureEntries(data, now, 1).single['message'],
+      contains('recovery_deadline'),
+    );
+    expect(failureEntries(data, now, 100), hasLength(2));
+    expect(
+      failureEntries(data, now.add(const Duration(hours: 2)), 100),
+      isEmpty,
+    );
+    expect(
+      failureEntries(
+        data.replaceFirst('client.worker.failed', 'other'),
+        now,
+        1,
+      ),
+      isEmpty,
+    );
+  });
+  test(
+    'SCM reports only allowed service fields and distinguishes exit codes',
+    () {
+      const xml =
+          '<EventID Qualifiers="49152">7024</EventID>'
+          '<TimeCreated SystemTime="2026-12-26T20:07:38.8561506Z"/>'
+          '<Computer>private</Computer><Data Name="param1">EndlessNet Client</Data>'
+          '<Data Name="param2">%%8</Data>';
+      expect(serviceEvent(xml), {
+        'time': '2026-12-26T20:07:38.856150Z',
+        'eventId': 7024,
+        'service': 'endlessnet-client',
+        'serviceExitCode': 8,
+      });
+      expect(
+        serviceEvent(xml.replaceFirst('7024', '7023'))?['win32ExitCode'],
+        8,
+      );
+      expect(
+        serviceEvent(xml.replaceFirst('Client', 'Updater'))?['service'],
+        'endlessnet-updater',
+      );
+      expect(serviceEvent(xml.replaceFirst('Client', 'Other')), isNull);
+      expect(serviceEvent(xml.replaceFirst('7024', '7045')), isNull);
+    },
+  );
+
+  test('offline logs survive event failure and respect revocation', () async {
+    final recovery = [
+      {'sequence': 1},
+      {'sequence': 2},
+    ];
+    final page = await offlineClientLogs(
+      1,
+      recovery,
+      () => true,
+      read: (_) => throw Exception('private'),
+    );
+    expect(page['source'], 'windows_scm');
+    expect(page['clientServiceLogsAvailable'], false);
+    expect(page['eventsUnavailable'], true);
+    expect(page['recentRecovery'], [recovery.last]);
+    var allowed = true;
+    expect(
+      await offlineClientLogs(
+        1,
+        recovery,
+        () => allowed,
+        read: (_) async {
+          allowed = false;
+          return {
+            'entries': [
+              {'eventId': 7024},
+            ],
+          };
+        },
+      ),
+      {'error': 'accessRevoked'},
+    );
+  });
   test('recovery keeps valid slots around gaps and a truncated tail', () async {
     final directory = await Directory.systemTemp.createTemp('recovery-batch');
     addTearDown(() => directory.delete(recursive: true));
@@ -231,16 +314,30 @@ void main() {
         'connectivity_refresh',
         'connectivity_connect',
         'connectivity_disconnect',
-        ...remoteTools.keys,
       ]);
 
       for (final (name, args) in [
+        for (final tool in [
+          'rdp_targets',
+          'vnc_targets',
+          'rdp_start',
+          'vnc_start',
+          'rdp_screenshot',
+          'vnc_screenshot',
+          'app_launch',
+        ])
+          (tool, <String, Object?>{}),
         ('rpc_call', <String, Object?>{}),
         ('connectivity_connect', <String, Object?>{'profile': 'other'}),
         ('logs_read', <String, Object?>{'limit': 101}),
         ('logs_read', <String, Object?>{'source': 'other'}),
         ('client_logs_read', <String, Object?>{'after': 1}),
         ('client_logs_read', <String, Object?>{'pageToken': 1}),
+        ('client_logs_read', <String, Object?>{'source': 'other'}),
+        (
+          'client_logs_read',
+          <String, Object?>{'source': 'offline', 'pageToken': 'cursor'},
+        ),
       ]) {
         final response = await session.handle(
           request(
@@ -282,10 +379,22 @@ void main() {
       expect((recovery?['result'] as Json)['structuredContent'], {
         'fresh': true,
       });
+      final offline = await session.handle(
+        request(
+          'tools/call',
+          id: 8,
+          params: {
+            'name': 'client_logs_read',
+            'arguments': {'source': 'offline'},
+          },
+        ),
+      );
+      expect(offline?['error'], isNull);
       expect(invoked, [
         'connectivity_refresh',
         'client_logs_read',
         'logs_read',
+        'client_logs_read',
       ]);
     },
   );

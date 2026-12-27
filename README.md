@@ -92,7 +92,6 @@ go run ./scripts/ci build --target android-universal
 
 Linux baseline — Ubuntu 26.04 с clang, cmake, ninja, pkg-config, GTK3 и C++ headers.
 Windows требует Visual Studio Desktop development with C++. Windows PE и Linux ELF проверяются по headers.
-Для Android перед сборкой выполните `bash app/native/android/build.sh` на Linux с Android NDK r28c.
 Для macOS выберите `darwin-amd64` на Intel или `darwin-arm64` на Apple Silicon.
 Сборка проверяет архитектуру через `lipo` и упаковывает приложение `.app`
 вместе с библиотеками и ресурсами. Установите службу из архива Client той же
@@ -405,6 +404,18 @@ Codex запускает тот же EXE в режиме stdio. Оставьте
 Служба хранит историю за последние 24 часа на диске. Первой приходит самая
 свежая страница. После перезапуска службы чтение начинают с первой страницы.
 
+Если `app_status` сообщает `clientSessionReady=false`, вызов `client_logs_read`
+без токена покажет состояния Client и Updater, события их сбоев из системного
+журнала Windows за сутки и последние попытки восстановления UI. В этом ответе
+`source=windows_scm` и `clientServiceLogsAvailable=false`. При недоступности
+журнала Windows появится `eventsUnavailable=true`. Внутренние записи Client
+доступны в полном объёме после восстановления сеанса. Если служба успела
+сохранить снимок отказа, владелец получает `source=client_failure_snapshot`
+с категорией ошибки и последними записями за сутки. События Windows тогда
+находятся в `windowsEvents`. Разрешение MCP остаётся обязательным.
+Вызовите `client_logs_read` с `source=offline` без `pageToken`, чтобы
+запросить те же сведения при работающей службе или зависшем IPC.
+
 Пункт **Журналы** в настройках приложения открывает журналы службы Client и интерфейса.
 Вкладки можно обновить, а у журнала службы есть постраничная загрузка.
 
@@ -418,50 +429,7 @@ Codex. Кнопка **Отозвать** закрывает доступ, а **�
 восстанавливает канал с действующим разрешением. Мост продолжает принимать
 запросы с уникальными ID без общего лимита за время работы.
 
-### Удалённая помощь VNC через MCP
-
-1. Вызовите `vnc_targets {}`, затем `vnc_targets {nodeId}`. Для продолжения передайте `nextPageToken` как `pageToken`.
-2. В `vnc_prepare {nodeId, mode}` выберите `view` для просмотра или `control` для управления. Смена режима требует новой попытки.
-3. Передайте `attemptId` в `vnc_start` один раз. Если `vnc_prepare` вернул `totpRequired: true`, добавьте свежий личный код `totp`. При `totpRequired: false` опустите поле с кодом. Пользователь целевого компьютера подтверждает режим локально. Следите за `vnc_state {attemptId}`.
-4. После ACTIVE и получения кадра `vnc_screenshot {attemptId}` возвращает PNG текущего экрана Windows. Только в control доступны `vnc_pointer` с координатами и действиями как у rdp_pointer (знак delta задаёт направление одного шага), `vnc_key` с RFB keysym и действием tap/down/up, `vnc_text` с text до 48 кодовых единиц UTF-16. Каждый вызов требует `attemptId`.
-5. Завершите через `vnc_close {attemptId}`. При closureUnconfirmed уточните результат через vnc_state. Закрытие канала или отзыв разрешения останавливает локальный обмен.
-
-### RDP для ИИ через MCP
-
-Включённый MCP также разрешает RDP через текущий профиль установленного Client:
-
-1. `rdp_targets {}` возвращает `nodeId` и имя машин; следующую страницу читают
-   с `pageToken`. `rdp_targets {nodeId}` возвращает разрешённые RDP-порты.
-2. `rdp_prepare {nodeId, port}` возвращает `attemptId` и признак `totpRequired`.
-3. Вызовите `rdp_start {attemptId, username, password}` для входа в локальную
-   учётную запись Windows через NLA. Добавьте свежий личный код `totp` только
-   при `totpRequired: true`. Если ответ потерян, проверьте `rdp_state`.
-   Повторно запустить ту же попытку нельзя.
-4. `rdp_state {attemptId}` возвращает фазу, причину, срок и `localStopped`.
-   Если есть `pendingFingerprint`, SHA-256 сначала независимо сверяют на
-   целевой машине или у администратора. Затем `rdp_trust {attemptId, fingerprint}`
-   подтверждает точное значение. Пароль не передаётся цели до проверки сертификата.
-5. После `REMOTE_ACCESS_PHASE_ACTIVE` инструмент `rdp_screenshot {attemptId}`
-   возвращает PNG image content и размеры. `rdp_pointer {attemptId, x, y, action}`
-   принимает координаты пикселей изображения и действия `move/click/down/up/scroll`.
-   Для кнопок доступны `left/right/middle`, для scroll нужен ненулевой `delta`
-   от -255 до 255 (положительный — вверх). `rdp_key {attemptId, scanCode}`
-   нажимает и отпускает Windows scan code; `action: down/up` и `extended: true`
-   позволяют сочетания клавиш. Удержанные модификаторы нужно отпустить.
-   `rdp_text {attemptId, text}` вводит Unicode, включая русский текст,
-   без локального буфера обмена; максимум 256 UTF-16 units за вызов.
-6. `rdp_close {attemptId}` немедленно прекращает локальный обмен. Фаза STOPPED
-   подтверждает завершение; `closureUnconfirmed` требует чтения состояния.
-
-Попытку читает и использует только создавший её MCP-канал. Отзыв/замена
-разрешения, завершение канала (включая его idle-отключение), смена профиля или
-закрытие UI останавливают управление. Для новой попытки сервер заново проверяет
-условие TOTP в настройках пространства.
-До восьми попыток хранятся в памяти UI. Действуют обычные права и сроки RDP.
-PNG ограничен 5 MiB, локальный MCP-frame — 8 MiB с учётом base64. Изображения,
-ввод, пароли и TOTP не записываются в журнал и не сохраняются после закрытия.
-Входящие аргументы и скриншоты доступны MCP-клиенту в рамках его разрешения.
-
+MCP не управляет приложениями, удалённым экраном и вводом.
 
 Native login использует Client API `api/v0.25.0` по exact consumer pin в
 manifest/lock/compiled metadata. Поддерживается обычная сессия зарегистрированного

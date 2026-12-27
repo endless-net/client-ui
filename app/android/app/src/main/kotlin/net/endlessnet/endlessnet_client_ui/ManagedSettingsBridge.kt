@@ -58,7 +58,7 @@ internal class ManagedSettingsBridge(private val context: Context) {
 
     // Pending calls and child identity are owned by the Android main thread.
     fun call(method: String?, bytes: ByteArray?, result: MethodChannel.Result, open: () -> Unit) {
-        if (method !in setOf("list", "set", "reset", "status", "peers", "getFile", "listFileTransfers", "sendFile", "acceptFile", "cancelFile", "operateOnFile", "sharedFileResult", "browseFolder", "listFolders", "setFolder", "revokeFolder") || bytes == null || bytes.size > 8192 || pending.size >= 8) {
+        if (method !in setOf("list", "set", "reset", "status", "peers") || bytes == null || bytes.size > 8192 || pending.size >= 8) {
             result.error("invalid", null, null); return
         }
         val id = ++sequence

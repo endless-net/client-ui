@@ -32,8 +32,6 @@ dependencies:
       url: https://github.com/endless-net/client-diagnostics.git
       ref: 9132364e90918dc8b683290fefbd9c964bcb346a # api/v0.1.1
       path: api/dart
-  dartssh2: 4.2.0
-  xterm: 4.0.0
 
 dev_dependencies:
   flutter_test:

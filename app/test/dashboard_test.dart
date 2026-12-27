@@ -1104,7 +1104,7 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'Каталог виджетов'));
     await tester.pumpAndSettle();
     expect(
-      find.text('Добавлять виджеты может владелец пространства.'),
+      find.text('Общие виджеты меняет владелец. Личные виджеты доступны на этом ПК.'),
       findsOneWidget,
     );
     final add = find.widgetWithText(

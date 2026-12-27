@@ -1,8 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-
-import 'package:grpc/grpc.dart' as grpc;
 
 import 'package:flutter/material.dart';
 import 'package:endlessnet_ui/endlessnet_ui.dart';
@@ -13,59 +10,8 @@ import 'app/managed_settings_screen.dart';
 import 'dashboard/peer_list.dart';
 import 'dashboard/device_name.dart';
 import 'client/connectivity_client.dart';
-import 'client/grpc_enrollment_client.dart';
-import 'session_login/android_recovery.dart';
-import 'client/remote_access_client.dart';
-import 'client/file_transfer_client.dart';
 
-class _AndroidSettings
-    implements
-        SettingsClient,
-        PeerClient,
-        FileTransferClient,
-        RemoteAccessClient,
-        SharedFolderClient {
-  grpc.ClientChannel? _remote;
-  @override
-  RemoteAccessRequests get remoteAccess => _rpcClient.remoteAccess;
-
-  GrpcEnrollmentClient get _rpcClient {
-    final socket = _remote;
-    if (socket == null) throw const grpc.GrpcError.unavailable();
-    return GrpcEnrollmentClient(
-      api.ClientServiceClient(socket),
-      maxFailureBytes: 65536,
-    );
-  }
-
-  Widget recovery(api.Status status) {
-    if (_remote == null) return const Text('Подключитесь к EndlessNet заново.');
-    return AndroidSessionRecovery(
-      client: _rpcClient,
-      channel: channel,
-      status: status,
-    );
-  }
-
-  Future<void> attach() async {
-    if (_remote != null) return;
-    final path = await channel.invokeMethod<String>('remoteSocket');
-    if (path == null) return;
-    _remote ??= grpc.ClientChannel(
-      InternetAddress(path, type: InternetAddressType.unix),
-      port: 0,
-      options: const grpc.ChannelOptions(
-        credentials: grpc.ChannelCredentials.insecure(),
-      ),
-    );
-  }
-
-  void detach() {
-    final old = _remote;
-    _remote = null;
-    if (old != null) unawaited(old.terminate());
-  }
-
+class _AndroidSettings implements SettingsClient, PeerClient {
   _AndroidSettings(this.channel);
   final MethodChannel channel;
   Future<Uint8List> _rpc(
@@ -83,84 +29,6 @@ class _AndroidSettings
     return result;
   }
 
-  @override
-  Future<api.FileDelivery> getFile(
-    api.GetFileTransferRequest request,
-    Duration timeout,
-  ) async => api.GetFileTransferResponse.fromBuffer(
-    await _rpc('getFile', request.writeToBuffer(), timeout),
-  ).transfer;
-  @override
-  Future<api.ListFileTransfersResponse> listFileTransfers(
-    api.ListFileTransfersRequest request,
-    Duration timeout,
-  ) async => api.ListFileTransfersResponse.fromBuffer(
-    await _rpc('listFileTransfers', request.writeToBuffer(), timeout),
-  );
-  @override
-  Future<api.FileDelivery> sendFile(
-    api.StartFileTransferRequest request,
-    Duration timeout,
-  ) async => api.StartFileTransferResponse.fromBuffer(
-    await _rpc('sendFile', request.writeToBuffer(), timeout),
-  ).transfer;
-  @override
-  Future<api.FileDelivery> acceptFile(
-    api.AcceptFileTransferRequest request,
-    Duration timeout,
-  ) async => api.AcceptFileTransferResponse.fromBuffer(
-    await _rpc('acceptFile', request.writeToBuffer(), timeout),
-  ).transfer;
-  @override
-  Future<api.FileDelivery> cancelFile(
-    api.CancelFileTransferRequest request,
-    Duration timeout,
-  ) async => api.CancelFileTransferResponse.fromBuffer(
-    await _rpc('cancelFile', request.writeToBuffer(), timeout),
-  ).transfer;
-  @override
-  Future<api.SharedFileResult> operateOnFile(
-    api.StartSharedFileOperationRequest request,
-    Duration timeout,
-  ) async => api.StartSharedFileOperationResponse.fromBuffer(
-    await _rpc('operateOnFile', request.writeToBuffer(), timeout),
-  ).result;
-  @override
-  Future<api.SharedFileResult> sharedFileResult(
-    api.GetSharedFileResultRequest request,
-    Duration timeout,
-  ) async => api.GetSharedFileResultResponse.fromBuffer(
-    await _rpc('sharedFileResult', request.writeToBuffer(), timeout),
-  ).result;
-  @override
-  Future<api.ListSharedFolderEntriesResponse> browseFolder(
-    api.ListSharedFolderEntriesRequest request,
-    Duration timeout,
-  ) async => api.ListSharedFolderEntriesResponse.fromBuffer(
-    await _rpc('browseFolder', request.writeToBuffer(), timeout),
-  );
-  @override
-  Future<api.ListSharedFolderGrantsResponse> listFolders(
-    api.ListSharedFolderGrantsRequest request,
-    Duration timeout,
-  ) async => api.ListSharedFolderGrantsResponse.fromBuffer(
-    await _rpc('listFolders', request.writeToBuffer(), timeout),
-  );
-  @override
-  Future<api.SharedFolderGrant> setFolder(
-    api.SetSharedFolderGrantRequest request,
-    Duration timeout,
-  ) async => api.SetSharedFolderGrantResponse.fromBuffer(
-    await _rpc('setFolder', request.writeToBuffer(), timeout),
-  ).grant;
-  @override
-  Future<api.SharedFolderGrant> revokeFolder(
-    api.RevokeSharedFolderGrantRequest request,
-    Duration timeout,
-  ) async => api.RevokeSharedFolderGrantResponse.fromBuffer(
-    await _rpc('revokeFolder', request.writeToBuffer(), timeout),
-  ).grant;
-  @override
   Future<api.Status> status([
     Duration timeout = const Duration(seconds: 12),
   ]) async => api.GetStatusResponse.fromBuffer(
@@ -235,16 +103,6 @@ class _AndroidClientState extends State<AndroidClient> {
         final value = (await channel.invokeMethod<String>('deviceName'))
             ?.trim();
         if (value != null && value.isNotEmpty) model = value;
-      }
-      try {
-        await client.attach();
-        if (!mounted || token != epoch) {
-          client.detach();
-          return;
-        }
-      } on PlatformException {
-        // The peer directory is still usable if RDP is unavailable.
-        client.detach();
       }
       if (current.agent.snapshotState ==
           api.AgentSnapshotState.AGENT_SNAPSHOT_STATE_CURRENT) {
@@ -390,7 +248,6 @@ class _AndroidClientState extends State<AndroidClient> {
   }
 
   int statusRequest = 0;
-  bool showRdp = false;
 
   Future<void> readStatus() async {
     final request = ++statusRequest;
@@ -402,7 +259,6 @@ class _AndroidClientState extends State<AndroidClient> {
     }
     if (!mounted || request != statusRequest) return;
     if (result == null) {
-      client.detach();
       epoch++;
       setState(() {
         snapshot = null;
@@ -417,7 +273,6 @@ class _AndroidClientState extends State<AndroidClient> {
     if (next == 'VPN_INTERFACE_READY' && nextRegistered) {
       unawaited(readPeers());
     } else {
-      client.detach();
       epoch++;
       snapshot = null;
     }
@@ -452,7 +307,6 @@ class _AndroidClientState extends State<AndroidClient> {
   @override
   void dispose() {
     channel.setMethodCallHandler(null);
-    client.detach();
     timer.cancel();
     super.dispose();
   }
@@ -475,128 +329,20 @@ class _AndroidClientState extends State<AndroidClient> {
     final text = Theme.of(context).textTheme;
     final ready = status == 'VPN_INTERFACE_READY';
     final current = ready && registered ? snapshot : null;
-    Widget networkMenu(VoidCallback? files, VoidCallback? folders) {
+    Widget networkMenu() {
       final hint = switch ((registered, status, current != null)) {
         (false, _, _) =>
           'Добавьте устройство, чтобы пользоваться функциями сети.',
         (_, 'VPN_CONNECTING', _) => 'Ожидаем подключения к сети.',
         (_, 'VPN_INTERFACE_READY', false) =>
           'Нет подтверждённых данных об устройствах. Повторяем запрос…',
-        (_, _, false) =>
-          showRdp
-              ? 'Подключитесь к EndlessNet, чтобы выбрать компьютер для RDP.'
-              : 'Подключитесь, чтобы увидеть устройства и открыть доступ к файлам.',
-        _ =>
-          showRdp
-              ? (client._remote == null
-                    ? 'RDP сейчас недоступен на этом устройстве.'
-                    : 'Нажмите значок справа от компьютера, чтобы проверить доступ к RDP.')
-              : null,
+        (_, _, false) => 'Подключитесь, чтобы увидеть устройства сети.',
+        _ => null,
       };
-      Widget tile(
-        String title,
-        IconData icon,
-        VoidCallback? tap, {
-        bool selected = false,
-      }) {
-        final color = selected ? scheme.primary : scheme.onSurface;
-        return Semantics(
-          button: true,
-          enabled: tap != null,
-          selected: selected,
-          child: Card(
-            margin: EdgeInsets.zero,
-            clipBehavior: Clip.antiAlias,
-            color: selected ? scheme.primaryContainer : scheme.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: selected ? scheme.primary : scheme.outlineVariant,
-              ),
-            ),
-            child: InkWell(
-              onTap: tap,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          icon,
-                          color: tap == null ? scheme.onSurfaceVariant : color,
-                        ),
-                        const Spacer(),
-                        if (tap == null)
-                          Icon(
-                            Icons.lock_outline,
-                            color: scheme.onSurfaceVariant,
-                            size: 16,
-                          )
-                        else if (selected)
-                          Icon(
-                            Icons.check_circle,
-                            color: scheme.primary,
-                            size: 18,
-                          )
-                        else
-                          Icon(
-                            Icons.chevron_right,
-                            color: scheme.onSurfaceVariant,
-                            size: 18,
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      title,
-                      style: text.titleSmall?.copyWith(
-                        color: selected
-                            ? scheme.onPrimaryContainer
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-
-      Widget pair(Widget left, Widget right) => IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: left),
-            const SizedBox(width: 10),
-            Expanded(child: right),
-          ],
-        ),
-      );
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          pair(
-            tile(
-              'Устройства',
-              Icons.devices_outlined,
-              () => setState(() => showRdp = false),
-              selected: !showRdp,
-            ),
-            tile(
-              'RDP',
-              Icons.desktop_windows_outlined,
-              () => setState(() => showRdp = true),
-              selected: showRdp,
-            ),
-          ),
-          const SizedBox(height: 10),
-          pair(
-            tile('Передача файлов', Icons.swap_horiz_rounded, files),
-            tile('Общие папки', Icons.folder_shared_outlined, folders),
-          ),
+          Text('Устройства', style: text.titleMedium),
           if (hint != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -702,9 +448,8 @@ class _AndroidClientState extends State<AndroidClient> {
                   style: text.bodySmall,
                 ),
               const SizedBox(height: 12),
-              if (current == null)
-                networkMenu(null, null)
-              else
+              networkMenu(),
+              if (current != null)
                 NetworkPeerList(
                   key: ValueKey((
                     current.activeProfileId,
@@ -714,14 +459,6 @@ class _AndroidClientState extends State<AndroidClient> {
                   client: client,
                   status: current,
                   mobile: true,
-                  mobileMenu: networkMenu,
-                  showRdp: showRdp,
-                  sessionRecovery: (_) => client.recovery(current),
-                  remoteProtocols: client._remote == null
-                      ? const {}
-                      : const {
-                          api.RemoteAccessProtocol.REMOTE_ACCESS_PROTOCOL_RDP,
-                        },
                   timeout: const Duration(seconds: 12),
                 ),
 

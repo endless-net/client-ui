@@ -21,9 +21,6 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
-    // WinPR uses JNI for Unicode conversion. Dart FFI alone does not run JNI_OnLoad.
-    private val rdpReady by lazy { runCatching { System.loadLibrary("endlessnet_rdp") }.isSuccess }
-    private val documents by lazy { AndroidDocuments(this) }
     private val updates by lazy { ApkUpdates(this) }
     private val lock = Any()
     private val settings by lazy { ManagedSettingsBridge(applicationContext) }
@@ -48,10 +45,6 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "net.endlessnet/client")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "addDocument" -> documents.add(call.argument<String>("path"), call.argument<String>("destination"), result)
-                "pickDocument" -> documents.pick(result)
-                "saveDocument" -> documents.save(call.argument<String>("path"), result)
-                "remoteSocket" -> result.success(if (rdpReady) File(noBackupFilesDir, "enrollment/rdp.sock").path else null)
                 "readSessionRequest" -> {
                     val file = android.util.AtomicFile(File(noBackupFilesDir, "session-request"))
                     try {
@@ -104,7 +97,6 @@ class MainActivity : FlutterActivity() {
                         else -> result.success(pins.edit().putString(scope, value).commit())
                     }
                 }
-                "exchangeRoot" -> result.success(documents.base.path)
                 "checkUpdate" -> updates.checkRelease(result)
                 "installUpdate" -> updates.install(call.argument<String>("tag"), result) { percent ->
                     channel.invokeMethod("apkProgress", percent)
@@ -166,7 +158,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (documents.finish(requestCode, resultCode, data)) return
         if (requestCode == 8201 && resultCode == Activity.RESULT_OK) launch("connect")
     }
 
