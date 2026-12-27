@@ -1,4 +1,0 @@
-*.go text eol=lf
-*.dart text eol=lf
-*.sha256 text eol=lf
-*.binpb binary
