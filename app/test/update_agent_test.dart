@@ -67,7 +67,66 @@ final class Fixture {
   AgentObservation get last => observations.last;
 }
 
+api.Status beforeEnrollment() => api.Status(
+  metadata: status().metadata,
+  serviceState: api.ServiceState.SERVICE_STATE_NEEDS_ENROLLMENT,
+  controlState: api.ControlState.CONTROL_STATE_NOT_REGISTERED,
+);
+
 void main() {
+  test('fresh install updates to latest stable before enrollment', () async {
+    final f = Fixture()..read = () => selection(beforeEnrollment());
+    f.source.lookupRelease = (target) async {
+      expect(target, isNull);
+      return WindowsRelease(ReleaseVersion('0.2.0'));
+    };
+    await f.agent.check();
+    expect(f.reads, 2);
+    expect(f.requests, 1);
+    expect(f.last.phase, AgentPhase.completed);
+  });
+
+  test('missing or contradictory initial status cannot select latest', () {
+    for (final change in <void Function(api.Status)>[
+      (s) => s.clearMetadata(),
+      (s) => s.metadata.clearRevision(),
+      (s) => s.metadata.instanceId = 'other',
+      (s) => s.clearServiceState(),
+      (s) => s.clearControlState(),
+      (s) => s.controlState = api.ControlState.CONTROL_STATE_REGISTERED,
+      (s) => s.activeProfileId = 'new',
+      (s) => s
+        ..activeProfileId = 'new'
+        ..accountId = 'account',
+      (s) => s.accountId = 'account',
+      (s) => s.nodeId = 'node',
+      (s) => s.ensureNetwork(),
+      (s) => s.ensureSession(),
+      (s) => s.ensureStoredState(),
+      (s) => s.windowsUpdatePolicy = status().windowsUpdatePolicy,
+    ]) {
+      final value = beforeEnrollment();
+      change(value);
+      expect(() => selection(value), throwsA(isA<UpdateFailure>()));
+    }
+  });
+
+  test(
+    'first profile cancels initial offer even for the same version',
+    () async {
+      final f = Fixture()..read = () => selection(beforeEnrollment());
+      f.source.lookupRelease = (_) async {
+        f.read = () => selection(status()..clearWindowsUpdatePolicy());
+        return WindowsRelease(ReleaseVersion('0.2.0'));
+      };
+      await f.agent.check();
+      expect(f.last.phase, AgentPhase.available);
+      expect(f.requests, 0);
+      await f.agent.check();
+      expect(f.requests, 1);
+    },
+  );
+
   test('lost worker outcome is recovered before current-version shortcut or new lookup', () async {
     final f = Fixture()..installed = '0.2.0';
     f.recovery = () =>
@@ -99,7 +158,8 @@ void main() {
   test(
     'worker confirmation revalidates the target after package download',
     () async {
-      final operation = 'a' * 32, context = 'b' * 64;
+      final initial = selection(beforeEnrollment());
+      final operation = 'a' * 32, context = initial.contextId;
       WorkerReply reply(String phase, [int? code]) => WorkerReply.decode(
         jsonEncode({
           'schema': 1,
@@ -125,7 +185,8 @@ void main() {
           readReply: () async => replies[tick],
           targetStillCurrent: () async {
             revalidations++;
-            return stillCurrent;
+            final current = stillCurrent ? beforeEnrollment() : status();
+            return initial.sameTarget(selection(current));
           },
           confirm: () async {
             confirmations++;

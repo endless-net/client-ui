@@ -20,9 +20,26 @@ final class UpdateSelection {
   factory UpdateSelection.fromStatus(api.Status status, String instance) {
     if (!status.hasMetadata() ||
         status.metadata.instanceId != instance ||
-        status.metadata.revision.isZero ||
-        status.activeProfileId.isEmpty ||
-        status.accountId.isEmpty) {
+        status.metadata.revision.isZero) {
+      throw const UpdateFailure();
+    }
+    // A redacted status can also lack both IDs. Only the explicit initial
+    // state permits latest before the first profile exists.
+    if (status.serviceState ==
+            api.ServiceState.SERVICE_STATE_NEEDS_ENROLLMENT &&
+        status.controlState == api.ControlState.CONTROL_STATE_NOT_REGISTERED) {
+      if (status.activeProfileId.isNotEmpty ||
+          status.accountId.isNotEmpty ||
+          status.nodeId.isNotEmpty ||
+          status.hasNetwork() ||
+          status.hasSession() ||
+          status.hasStoredState() ||
+          status.hasWindowsUpdatePolicy()) {
+        throw const UpdateFailure();
+      }
+      return UpdateSelection._(instance, '', '', 'pre-enrollment', '');
+    }
+    if (status.activeProfileId.isEmpty || status.accountId.isEmpty) {
       throw const UpdateFailure();
     }
     // The local owner snapshot carries the saved assignment. A rejected
