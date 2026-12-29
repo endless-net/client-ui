@@ -131,12 +131,6 @@ jobs:
         run: |
           git clone --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-      - name: Install pinned WiX for the Windows MSI
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          dotnet tool install --tool-path "$env:RUNNER_TEMP/wix" wix --version 7.0.0
-          "$env:RUNNER_TEMP/wix" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Verify Windows update signatures
         if: runner.os == 'Windows' && github.ref_type != 'tag'
         shell: pwsh
@@ -230,7 +224,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir $native -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go test -short ./scripts/installer -run '^TestWindowsUpdateRetryPolicy$' -count=1
+          go test -short ./scripts/installer -count=1
       - uses: actions/upload-artifact@v4
         with:
           name: client-ui-${{ matrix.target }}

@@ -112,11 +112,9 @@ try {
         $signature = Set-AuthenticodeSignature -LiteralPath (Join-Path $bundle 'install-update.ps1') -Certificate $certificate -HashAlgorithm SHA256
         if ($signature.Status -ne 'Valid') { throw 'Update script publisher signing failed' }
     }
-    & go -C $repo run ./scripts/installer render --ui $bundle --bundle $ClientBundle --icon (Join-Path $repo 'app/windows/runner/resources/app_icon.ico') --service-profile $ServiceProfile --ui-policy $UiPolicy --actions $actions --version $Version --output $work
-    if ($LASTEXITCODE) { throw 'MSI source generation failed' }
     $releaseVersion = 'v' + $Version.TrimStart('v')
     $msi = Join-Path $output "EndlessNet-$releaseVersion-windows-amd64.msi"
-    & wix build (Join-Path $work 'EndlessNet.wxs') -arch x64 -o $msi -acceptEula wix7
+    & go -C $repo run ./scripts/installer build --msi $msi --ui $bundle --bundle $ClientBundle --icon (Join-Path $repo 'app/windows/runner/resources/app_icon.ico') --service-profile $ServiceProfile --ui-policy $UiPolicy --actions $actions --version $Version --output $work
     if ($LASTEXITCODE) { throw 'MSI compilation failed' }
     if ($Sign) {
         if (-not $CertificateThumbprint) { throw 'CertificateThumbprint is required for signing' }
